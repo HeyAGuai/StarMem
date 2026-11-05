@@ -178,6 +178,13 @@ function LocalSettings({ state, changed }: { state: any; changed: () => void }) 
       <label>{t("modelBaseUrl")}<input name="base_url" type="url" required defaultValue={config.model.base_url} /></label>
       <div className="form-grid"><label>{t("modelName")}<input name="model" defaultValue={config.model.model} /></label><label>{t("modelApi")}<select name="api" defaultValue={config.model.api}><option value="chat">{t("chat")}</option><option value="responses">{t("responses")}</option></select></label></div>
       <div className="form-grid"><label>{t("modelKey")}<input name="model_key" type="password" autoComplete="off" placeholder={t("keepKey")} /></label><label>{t("reasoning")}<select name="reasoning" defaultValue={config.model.reasoning}>{["none", "low", "medium", "high"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label></div>
+    </section><section className="settings-section"><h2><FileText size={18} />{t("modelUsage")}</h2>
+      <div className="table-scroll"><table><thead><tr><th>{t("type")}</th>{["inputTokens", "cachedTokens", "uncachedTokens", "outputTokens"].map(key => <th key={key}>{t(key)}</th>)}<th>{t("time")}</th></tr></thead>
+        <tbody>{([["observation", "summaryGeneration"], ["classification", "sharingDecision"]] as const).map(([purpose, label]) => {
+          const usage = state.model_usage?.[purpose];
+          return <tr key={purpose}><td>{t(label)}</td>{["input_tokens", "cached_tokens", "uncached_tokens", "output_tokens"].map(key => <td key={key}>
+            {usage ? usage[key] == null ? t("usageNotReturned") : number(usage[key], locale) : "-"}</td>)}<td>{usage ? formatDate(usage.recorded_at, locale) : t("noModelRequest")}</td></tr>;
+        })}</tbody></table></div>
     </section>{error && <div role="alert" className="error">{t(error)}</div>}<div className="settings-actions"><button className="primary" disabled={busy}><Check size={16} />{t("save")}</button>{saved && <span role="status" className="accent">{t("saved")}</span>}</div></form>;
 }
 

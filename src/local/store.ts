@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { dataDir, ensureDataDir } from "./config.ts";
 import { memoryContentSchema, type LocalMemory, type MemoryContent, type QueueState } from "../shared/types.ts";
 import { privacyReason, redactCapture, redactValue } from "../shared/privacy.ts";
+import type { ModelMessage } from "./model.ts";
 
 export class LocalStore {
   db: Database;
@@ -24,7 +25,12 @@ export class LocalStore {
         id TEXT PRIMARY KEY, session_id TEXT NOT NULL, agent TEXT NOT NULL, cwd TEXT NOT NULL,
         event TEXT NOT NULL, content TEXT NOT NULL, blocked INTEGER NOT NULL, created_at INTEGER NOT NULL
       );
-      CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS observer_context (
+        session_id TEXT PRIMARY KEY, scope TEXT NOT NULL, messages TEXT NOT NULL,
+        blocked INTEGER NOT NULL, created_at INTEGER NOT NULL
+      );
+      DELETE FROM observer_context WHERE created_at < (unixepoch()*1000 - 86400000);`);
   }
   add(content: MemoryContent, meta: { repo: string; cwd: string; branch: string; commit: string; agent: string; session_id: string; created_at?: number; id?: string; blocked?: boolean }) {
     const id = meta.id || crypto.randomUUID();
@@ -81,6 +87,16 @@ export class LocalStore {
       const remove = this.db.query("DELETE FROM events WHERE session_id=? AND id=?");
       this.db.transaction(() => { for (const id of ids) remove.run(session, id); })();
     } else this.db.query("DELETE FROM events WHERE session_id=?").run(session);
+  }
+  observerContext(session: string, scope: string): { messages: ModelMessage[]; blocked: boolean; created_at: number } {
+    const row = this.db.query("SELECT messages,blocked,created_at FROM observer_context WHERE session_id=? AND scope=? AND created_at>?")
+      .get(session, scope, Date.now() - 86400000) as { messages: string; blocked: number; created_at: number } | null;
+    return row ? { messages: JSON.parse(row.messages), blocked: !!row.blocked, created_at: row.created_at } : { messages: [], blocked: false, created_at: Date.now() };
+  }
+  saveObserverContext(session: string, scope: string, messages: ModelMessage[], blocked: boolean, createdAt: number) {
+    this.db.query("INSERT OR REPLACE INTO observer_context VALUES (?,?,?,?,?)")
+      .run(session, scope, JSON.stringify(messages), messages.length && blocked ? 1 : 0, createdAt);
+    this.db.exec("DELETE FROM observer_context WHERE created_at < (unixepoch()*1000 - 86400000)");
   }
   meta(key: string): string | null {
     return (this.db.query("SELECT value FROM metadata WHERE key=?").get(key) as { value: string } | null)?.value ?? null;

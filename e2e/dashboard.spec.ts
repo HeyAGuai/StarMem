@@ -150,9 +150,12 @@ test("local dashboard, private note, queue, settings and locale persistence", as
   await expect(page.getByRole("heading", { name: "上传队列", exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
   await expect(page.getByLabel("团队服务地址")).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: "摘要生成" }).getByRole("cell", { name: "1,024", exact: true })).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: "共享判定" }).getByRole("cell", { name: "未返回", exact: true })).toHaveCount(2);
   await page.getByLabel("语言").selectOption("en-US");
   await page.reload();
   await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: "Sharing decision" }).getByRole("cell", { name: "Not reported", exact: true })).toHaveCount(2);
   await page.getByLabel("Language").selectOption("zh-CN");
   await page.reload();
   await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeVisible();

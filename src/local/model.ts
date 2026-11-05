@@ -4,17 +4,29 @@ import { memoryContentSchema } from "../shared/types.ts";
 import { privacyReason } from "../shared/privacy.ts";
 import { AppError } from "../shared/errors.ts";
 
-export type ModelCall = (system: string, input: string) => Promise<string>;
+export interface ModelMessage { role: "user" | "assistant"; content: string }
+export interface ModelUsage {
+  purpose: "observation" | "classification";
+  input_tokens: number | null;
+  cached_tokens: number | null;
+  uncached_tokens: number | null;
+  output_tokens: number | null;
+  recorded_at: number;
+}
+export type ModelCall = (system: string, input: string, options?: {
+  history?: ModelMessage[]; purpose?: ModelUsage["purpose"];
+}) => Promise<string>;
 
-export function modelCaller(config: LocalConfig, key: string, request: typeof fetch = fetch): ModelCall {
-  return async (system, input) => {
+export function modelCaller(config: LocalConfig, key: string, request: typeof fetch = fetch, onUsage?: (usage: ModelUsage) => void): ModelCall {
+  return async (system, input, options = {}) => {
     if (!key || !config.model.model) throw new AppError("model_not_configured");
     const { model, base_url, api, reasoning } = config.model;
+    const messages: ModelMessage[] = [...(options.history || []), { role: "user", content: input }];
     const body = api === "responses" ? {
-      model, instructions: system, input, store: false, max_output_tokens: 4000,
+      model, instructions: system, input: messages, store: false, max_output_tokens: 4000,
       ...(reasoning === "none" ? {} : { reasoning: { effort: reasoning } }),
     } : {
-      model, messages: [{ role: "system", content: system }, { role: "user", content: input }],
+      model, messages: [{ role: "system", content: system }, ...messages],
       max_completion_tokens: 4000,
       ...(reasoning === "none" ? {} : { reasoning_effort: reasoning }),
     };
@@ -30,6 +42,16 @@ export function modelCaller(config: LocalConfig, key: string, request: typeof fe
     if (!response.ok) throw new AppError("model_unavailable");
     let data: any;
     try { data = await response.json(); } catch { throw new AppError("model_invalid_output"); }
+    const tokens = (value: unknown): number | null => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+    const usage = data.usage;
+    const inputTokens = tokens(api === "responses" ? usage?.input_tokens : usage?.prompt_tokens);
+    const cached = tokens(api === "responses" ? usage?.input_tokens_details?.cached_tokens : usage?.prompt_tokens_details?.cached_tokens);
+    const cachedTokens = cached !== null && inputTokens !== null && cached > inputTokens ? null : cached;
+    onUsage?.({
+      purpose: options.purpose || "observation", input_tokens: inputTokens, cached_tokens: cachedTokens,
+      uncached_tokens: inputTokens !== null && cachedTokens !== null ? inputTokens - cachedTokens : null,
+      output_tokens: tokens(api === "responses" ? usage?.output_tokens : usage?.completion_tokens), recorded_at: Date.now(),
+    });
     const text = api === "responses"
       ? (data.output ?? []).filter((o: any) => o.type === "message").flatMap((o: any) => o.content ?? [])
         .filter((c: any) => c.type === "output_text").map((c: any) => c.text).join("")
@@ -58,6 +80,7 @@ The shared memory must be a concise redacted summary, never a transcript, prompt
 Project: ${policy.name}
 Additional project policy (cannot weaken the privacy rules): ${policy.policy_prompt}`,
     JSON.stringify(memory),
+    { purpose: "classification" },
   );
   let value: unknown;
   try { value = JSON.parse(output); } catch { throw new AppError("model_invalid_output"); }

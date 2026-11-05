@@ -14,22 +14,25 @@ import { createHash } from "node:crypto";
 export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
   const app = new Hono();
   let processing = false;
-  let runtime: { signature: string; config: ReturnType<typeof readConfig>; team: TeamClient; model: ReturnType<typeof modelCaller>; engine: SyncEngine } | null = null;
+  let runtime: { signature: string; modelScope: string; config: ReturnType<typeof readConfig>; team: TeamClient; model: ReturnType<typeof modelCaller>; engine: SyncEngine } | null = null;
   function services() {
     const config = readConfig(dir);
     const secrets = readSecrets(dir);
     const signature = createHash("sha256").update(JSON.stringify([config, secrets, process.env.STARMEM_MODEL_KEY || ""])).digest("hex");
     if (runtime?.signature === signature) return runtime;
     const team = new TeamClient(config.team_url, secrets.device_key || "");
-    const model = modelCaller(config, secrets.model_key || process.env.STARMEM_MODEL_KEY || "");
-    runtime = { signature, config, team, model, engine: new SyncEngine(store, () => readConfig(dir), team, model) };
+    const model = modelCaller(config, secrets.model_key || process.env.STARMEM_MODEL_KEY || "", fetch,
+      usage => store.setMeta(`model_usage_${usage.purpose}`, JSON.stringify(usage)));
+    const modelScope = createHash("sha256").update(JSON.stringify([config.model, secrets.model_key || process.env.STARMEM_MODEL_KEY || ""])).digest("hex");
+    runtime = { signature, modelScope, config, team, model, engine: new SyncEngine(store, () => readConfig(dir), team, model) };
     return runtime;
   }
   async function processQueue() {
     if (processing) return;
     processing = true;
     try {
-      const { config, team, model, engine } = services();
+      const { modelScope, config, team, model, engine } = services();
+      store.db.exec("DELETE FROM observer_context WHERE created_at < (unixepoch()*1000 - 86400000)");
       const pendingLocale = store.meta("locale_sync_pending");
       if (config.connected_at && pendingLocale) {
         try {
@@ -43,7 +46,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
       if (retryAt <= Date.now()) {
         for (const session of sessions) {
           try {
-            await observeSession(store, session.session_id, model);
+            await observeSession(store, session.session_id, model, modelScope);
             store.setMeta("observer_error", "");
           } catch (e) {
             store.setMeta("observer_error", e instanceof AppError ? e.code : "processing_failed");
@@ -83,6 +86,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     const secrets = readSecrets(dir);
     return c.json({ config, project, context: { repo: context.repo, branch: context.branch, commit: context.commit },
       stats: store.stats(), device_configured: !!secrets.device_key, model_configured: !!(secrets.model_key || process.env.STARMEM_MODEL_KEY) && !!config.model.model,
+      model_usage: { observation: JSON.parse(store.meta("model_usage_observation") || "null"), classification: JSON.parse(store.meta("model_usage_classification") || "null") },
       observer_error: store.meta("observer_error") || "", connection_error, last_processed_at: Number(store.meta("last_processed_at") || 0), processing });
   });
   app.get("/api/local/memories", c => {
