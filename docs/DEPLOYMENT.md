@@ -1,0 +1,96 @@
+# 星记 StarMem 生产部署记录
+
+部署日期：2026年11月5日（Asia/Shanghai）。
+
+- GitHub：`https://github.com/shibiao97/StarMem`，私有仓库，分支 `main`。
+- 网站：`https://agent.starai.chat`。
+- 服务器：`43.153.167.228`，SSH 别名 `tencent-tokyo-sub2api`，部署目录 `/opt/starmem`。
+- 应用实现提交：`88f3644cdaa51af373981cbcfa1f984cc9fa5506`。
+  后续部署记录的文档提交不改变应用逻辑；完整发布提交保存在服务器 `DEPLOYED_COMMIT`。
+- Bun 1.4.4、PostgreSQL 17、Caddy 2；Docker Compose 项目名为 `starmem`。
+- 代码由已提交的 `git archive HEAD` 上传，无需把 GitHub 访问凭证放到服务器。
+
+## 已验证
+
+| 检查 | 结果 |
+|---|---|
+| 冻结依赖安装、生产镜像构建 | 通过 |
+| 镜像排除凭证 | 不含 `.env`、初始化凭证文件或 `.starmem` |
+| 应用及 PostgreSQL 健康检查 | healthy |
+| Caddy、每日备份容器 | 运行中，配置自动重启 |
+| HTTPS | 客户端正常验证证书，`/health` 返回 `StarMem / ok` |
+| HTTP | 308 跳转 HTTPS |
+| 数据库连接及迁移 | `/api/info` 返回团队模式，等待首次初始化 |
+| 未登录访问项目 | 401 |
+| 无初始化凭证调用 setup | 401 |
+| 外部 Origin | 403 |
+| 浏览器页面 | 中文创建团队页面正常，桌面1471px及手机390px无横向溢出 |
+| 数据库网络 | PostgreSQL、应用端口没有宿主机映射，仅 Caddy 发布80/443 |
+| 文件权限 | `.env`、初始化凭证为0600，备份目录为0700 |
+| 备份恢复 | `starmem-20261105T075038Z.dump` 成功恢复到独立临时数据库 |
+| 演练清理 | 临时恢复库已删除，线上库没有被覆盖 |
+
+备份恢复时尚无账号、项目、记忆和审计数据，各表计数均为0。
+本次证明了初始数据库结构可归档和恢复，没有验证业务数据规模下的恢复时间。
+每日备份位于同机 `/opt/starmem/backups`，尚未配置异机备份。
+
+服务器原来只有 Nginx 默认欢迎页。已停止并禁用 Nginx 服务，保留其全部配置，
+由 Compose 中的 Caddy 接管80/443。现有 Claude-Mem 安装与用户数据没有改动。
+
+## 首次初始化
+
+打开网站，自行设置团队名称、管理员名称、邮箱和密码。
+没有预置或公开的管理员账号。
+
+初始化凭证存放在服务器：
+
+```text
+/opt/starmem/.starmem/deployment/setup-token.txt
+```
+
+当前工作目录也有一份权限为0600的本机副本：
+
+```text
+.starmem/deployment/setup-token.txt
+```
+
+凭证不进入 Git、镜像、文档正文或日志。将其填入页面的「初始化凭证」字段，
+完成首次创建后，服务端拒绝再次初始化。
+之后按 README 创建项目、仓库、成员及设备密钥。
+
+## 更新
+
+从已验证的本地提交推送并部署：
+
+```sh
+git push origin main
+git archive HEAD | ssh tencent-tokyo-sub2api 'tar -xf - -C /opt/starmem'
+git rev-parse HEAD | ssh tencent-tokyo-sub2api 'tee /opt/starmem/DEPLOYED_COMMIT >/dev/null'
+ssh tencent-tokyo-sub2api \
+  'cd /opt/starmem && sudo docker compose build app && sudo docker compose up -d --wait --wait-timeout 90'
+curl --fail https://agent.starai.chat/health
+```
+
+保留服务器 `.env`、`.starmem`、`backups` 和数据库卷。
+更新前先备份，不使用 `docker compose down -v`。
+凭证必须始终置于镜像构建排除目录；不要在源码根目录另放凭证副本。
+
+## 运维
+
+在服务器 `/opt/starmem` 运行：
+
+```sh
+sudo docker compose ps
+sudo docker compose exec -T backup sh /usr/local/bin/starmem-backup once
+sudo docker compose exec -T backup sh -s /backups/starmem-TIMESTAMP.dump < deploy/restore-drill.sh
+```
+
+恢复演练脚本只创建并删除临时数据库，不覆盖线上数据库。
+正式恢复须另外安排，旧备份中可能仍含撤回前的正文。
+每日备份保留至少14天。
+
+## 验证边界
+
+线上环境保留首次初始化状态。真实管理员登录、成员真实数据、真实模型网关、
+Claude Code / Codex 实际插件安装与完整会话尚未验收。
+自动化测试使用模拟模型，不能作为这些场景已经通过的证据。

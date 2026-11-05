@@ -4,6 +4,7 @@ dist/
 .env
 .env.*
 !.env.example
+setup-token.txt
 .firecrawl/
 test-results/
 playwright-report/

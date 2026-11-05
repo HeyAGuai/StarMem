@@ -149,7 +149,9 @@ hook 支持 `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Stop`。
 
 ## 生产部署
 
-目标域名：`agent.starai.chat`。本项目提供配置，不会自动登录或改动远程机器。
+线上地址：`https://agent.starai.chat`。2026年11月5日已部署至新服务器；
+部署结果、初始化与更新步骤见[部署记录](docs/DEPLOYMENT.md)。
+以下步骤也适用于重新部署。
 
 1. 为域名配置服务器 DNS，开放80/443，安装 Docker Compose。
 2. 按 `.env.example` 在服务器创建受保护的 `.env`，填写随机数据库密码及初始化凭证。
@@ -220,5 +222,5 @@ bun run test:e2e
 桌面/移动端截图写入 `output/acceptance`。
 测试模型是可控模拟接口，不会使用你的模型密钥或产生真实模型费用。
 
-截至本地交付，远程部署、真实模型判定、真实 Claude Code / Codex 插件安装、
-Docker PostgreSQL与备份恢复演练仍需在对应运行环境中验证，不能由本地通过结果推定。
+远程 Docker/PostgreSQL、Caddy HTTPS 和空库备份恢复演练已验证，见部署记录。
+真实模型判定与真实 Claude Code / Codex 插件安装尚未验收，不能由自动化测试推定。
