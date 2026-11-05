@@ -1,0 +1,16 @@
+import { mkdir, copyFile } from "node:fs/promises";
+import { join } from "node:path";
+
+const root = join(import.meta.dir, "..");
+await mkdir(join(root, "dist/ui"), { recursive: true });
+const result = await Bun.build({
+  entrypoints: [join(root, "src/ui/main.tsx")], outdir: join(root, "dist/ui"), target: "browser",
+  minify: true, naming: "[name].[ext]", define: { "process.env.NODE_ENV": JSON.stringify("production") },
+});
+if (!result.success) {
+  console.error("StarMem UI build failed");
+  process.exit(1);
+}
+await copyFile(join(root, "src/ui/index.html"), join(root, "dist/ui/index.html"));
+await copyFile(join(root, "src/ui/brand.png"), join(root, "dist/ui/brand.png"));
+console.log("StarMem UI built.");

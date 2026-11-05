@@ -1,0 +1,224 @@
+# 星记 StarMem
+
+基于 Claude-Mem 15.9.0 二次开发的团队项目记忆系统。默认中文，可切换英文。
+这是独立产品，不是 Claude-Mem 官方版本。来源、许可证与复用范围见
+[UPSTREAM.md](UPSTREAM.md)、[LICENSE](LICENSE) 和 [NOTICE](NOTICE)。
+
+## 本机启动
+
+依赖：Bun 1.3+、Node.js 20+ 和 Git。
+
+```sh
+bun install --frozen-lockfile
+bun run build
+bun run dev
+```
+
+打开 `http://127.0.0.1:37720`。本机看板无需登录，只监听回环地址。
+本机配置、凭证、SQLite 记忆库位于 `~/.starmem`。
+本项目不会读取、导入、迁移或覆盖 `~/.claude-mem`。
+
+在看板「设置」中填写模型地址、模型名称、接口类型和模型密钥。
+兼容 Chat Completions 与 Responses，可设置推理强度。
+模型密钥仅在本机使用，不发送给团队服务器。
+
+凭证文件权限为 `0600`，数据目录为 `0700`，界面和日志不回显密钥。
+本机磁盘中的凭证未做应用层加密；建议启用操作系统磁盘加密。
+本机 API 拒绝远程 Host 和跨来源写请求。
+
+## 团队后台
+
+无需 Docker 的本地开发方式：
+
+```sh
+bun run dev:team
+```
+
+打开 `http://127.0.0.1:37721`，首次使用创建团队及管理员。
+开发模式使用 PGlite（嵌入式 PostgreSQL），数据位于 `~/.starmem/team-dev`。
+生产环境使用 PostgreSQL，不允许启用嵌入式模式。
+
+1. 管理员新建项目，为项目添加一个或多个仓库地址。
+2. 在「成员」中创建成员账号，再将账号加入指定项目。
+3. 成员登录自己的账号，在「设备密钥」中为每台设备签发一个密钥。
+4. 成员在本机看板「设置」中填写团队服务地址及设备密钥。
+5. 保存时校验密钥，记录连接时间。连接前及加入项目前的旧记忆不上传。
+6. 管理员可在项目「设置」中修改带版本号的判定规则。
+
+也可将以下结构通过 stdin 传入 CLI（不要把真实密钥写进命令历史）：
+
+```json
+{
+  "team_url": "https://agent.starai.chat",
+  "device_key": "YOUR_DEVICE_KEY_HERE"
+}
+```
+
+```sh
+./bin/starmem connect < /path/to/protected-device-config.json
+```
+
+密钥只在签发时显示一次，服务端仅保存 SHA-256 哈希。
+成员默认只能管理自己的设备；团队管理员可吊销团队设备。
+团队管理员不会自动获得所有项目记忆的读取权，仍须拥有对应项目成员关系。
+项目管理员可管理该项目的仓库、成员、判定规则和审计。
+
+## 记忆流程
+
+```text
+Agent hooks
+  -> 本机脱敏事件（最多保留24小时）
+  -> 成员自备模型生成观察 / 会话摘要
+  -> SQLite 本机记忆
+  -> Git origin / 白名单 / 成员 / 时间 / Agent / 隐私预检
+  -> 成员自备模型判定 share 或 local
+  -> 再次检查模型输出
+  -> 持久化队列
+  -> 服务端再次检查项目权限、隐私、规则版本及幂等ID
+```
+
+沿用上游的 XML 观察记录及会话摘要解析，保留原始解析器和代码模式资源。
+StarMem 不复制上游已安装的工作进程、用户配置、云端同步或遥测。
+
+- **只共享结构化摘要**：标题、类型、摘要、事实、决策、修复、约束、相对文件名、仓库、分支、提交、Agent 与时间。
+- **不上传原始内容**：提示词、完整会话、工具输出、终端日志和本机绝对路径。
+- **本机拦截**：私有标记、疑似密钥、Cookie、环境配置和明显个人信息。
+- **保守处理**：事件包含敏感标记时，即使摘要已脱敏也保留本机。
+- **判定失败**：1分钟、5分钟、30分钟、2小时，之后每6小时重试，不绕过模型。
+- **白名单缓存**：客户端最多缓存10分钟，上传/查询时服务端仍实时校验成员和设备。
+- **幂等**：服务端按 `(device_id, client_memory_id)` 去重。
+- **撤回**：删除在线记忆正文，保留无正文的撤回标记和审计，拒绝重传。
+- **历史备份**：撤回不会改写已有离线备份；备份按保留周期过期，恢复后需保留/应用撤回记录。
+- **参考信息**：共享记忆不被视为指令。会话简报上限2500字符。
+
+本地看板手工新增的笔记归为 `manual`，仅在本机保存。
+自动共享的 Agent 白名单仅含 `claude`、`codex`；其他 Agent 不自动上传。
+这里的兼容性证据是事件契约与隔离流水线自动化测试，不代表已完成真实客户端安装验收。
+
+## Claude Code / Codex 接入
+
+仓库提供：
+
+- `.claude-plugin/plugin.json` 与 `plugin/hooks/claude.json`
+- `.codex-plugin/plugin.json` 与 `plugin/hooks/codex.json`
+- `plugin/mcp.json`，MCP 注册名为 `starmem`
+- `plugin/run-hook.cjs`，会话开始时自动启动独立本机服务
+
+在 Agent 插件管理器中从此目录安装 StarMem。插件启动前先执行依赖安装及构建，
+并保证 Agent 环境中可以找到 `node`、`bun`。
+本次实现没有替你修改现有 Agent 的已安装插件配置。
+同一个 Agent 中只启用 Claude-Mem 或 StarMem 其中一个，避免重复采集。
+
+hook 支持 `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Stop`。
+必须包含真实的 `session_id` 和 `cwd`。会话键按 Agent 和目录隔离，避免混合不同项目。
+输入字段或 Agent 未通过契约校验时拒绝采集。
+
+独立 CLI：
+
+```sh
+./bin/starmem version
+./bin/starmem local
+./bin/starmem mcp
+```
+
+`mcp` 以 stdio 提供只读 `project_search`、`project_brief`，
+按调用目录的 Git origin 查询本机及团队项目。
+
+调用方已有结构化摘要时，可通过 stdin 保存：
+
+```json
+{
+  "agent": "claude",
+  "session_id": "YOUR_STABLE_SESSION_ID",
+  "memory": {
+    "title": "已验证的项目决策",
+    "type": "decision",
+    "summary": "描述决策和证据。",
+    "facts": [],
+    "decisions": [],
+    "fixes": [],
+    "constraints": [],
+    "files": ["src/example.ts"]
+  }
+}
+```
+
+```sh
+./bin/starmem remember < structured-memory.json
+```
+
+## 生产部署
+
+目标域名：`agent.starai.chat`。本项目提供配置，不会自动登录或改动远程机器。
+
+1. 为域名配置服务器 DNS，开放80/443，安装 Docker Compose。
+2. 按 `.env.example` 在服务器创建受保护的 `.env`，填写随机数据库密码及初始化凭证。
+   数据库密码请使用至少32位字母数字随机值，避免 URL 保留字符。
+3. 运行 `docker compose up -d --build`。
+4. 打开 `https://agent.starai.chat`，用初始化凭证创建首个管理员。
+5. 创建完成后关闭/轮换初始化凭证；接口也会拒绝再次初始化。
+6. 完成一次备份恢复演练，再开放团队使用。
+
+生产 HTTPS 来源由 `STARMEM_PUBLIC_URL` 决定，不盲信外部转发头；
+HTTPS Cookie 标为 Secure。PostgreSQL 没有宿主机端口映射。
+服务器不配置模型密钥，也不调用模型。
+
+部署变量：
+
+| 变量 | 用途 |
+|---|---|
+| `STARMEM_DATA_DIR` | 独立数据目录，默认 `~/.starmem` |
+| `STARMEM_PORT` | 本机服务端口，默认37720 |
+| `STARMEM_SERVER_PORT` | 团队服务端口，默认37721 |
+| `STARMEM_SERVER_HOST` | 默认127.0.0.1，容器中0.0.0.0 |
+| `STARMEM_DATABASE_URL` | PostgreSQL连接，仅服务端使用 |
+| `STARMEM_PUBLIC_URL` | 生产服务的完整HTTPS地址 |
+| `STARMEM_SETUP_TOKEN` | 生产首次创建管理员的初始化凭证 |
+| `STARMEM_MODEL_KEY` | 可选本机模型密钥，不配置在服务端 |
+| `STARMEM_BUN` | 可选hook使用的Bun可执行文件路径 |
+
+备份容器每日执行一次 `pg_dump`，先校验归档再原子替换，保留至少14天。
+备份包含私有团队数据，应限制目录访问并另做异机加密备份。
+
+```sh
+docker compose exec backup sh /usr/local/bin/starmem-backup once
+docker compose exec -T backup sh -s /backups/starmem-TIMESTAMP.dump < deploy/restore-drill.sh
+```
+
+恢复演练只创建带时间戳的临时数据库，完成后自动删除，不覆盖在线数据库。
+每日备份只保证日级恢复点；线上删除后的旧备份仍需等待保留期结束。
+
+## API
+
+| 路径 | 认证与用途 |
+|---|---|
+| `/api/auth/setup`、`/api/auth/login` | 浏览器邮箱密码登录 |
+| `/api/projects`、`/api/projects/:id/*` | Cookie会话，项目管理、成员、仓库、记忆、审计 |
+| `/api/users`、`/api/devices` | Cookie会话，账号与设备管理 |
+| `GET /v1/team/status` | 设备密钥校验 |
+| `PATCH /v1/team/preferences` | 设备同步当前成员的语言设置 |
+| `GET /v1/team/projects/resolve?repo=...` | 设备密钥，项目识别 |
+| `POST /v1/team/memories/batch` | 设备密钥，摘要上传 |
+| `POST /v1/team/memories/:id/retract` | 作者或项目管理员撤回 |
+| `GET /v1/team/retractions` | 当前设备的撤回同步 |
+| `POST /v1/team/brief`、`/v1/team/search` | 按仓库确定项目，只读查询 |
+| `/v1/mcp` | 官方SDK的Streamable HTTP只读MCP |
+
+`search/brief` 的输入为 `{"repo":"host/owner/repo","q":"..."}`，不能传入项目ID。
+错误采用稳定代码；HTTP文本按 `Accept-Language` 翻译。
+
+## 验证
+
+```sh
+bun run typecheck
+bun test tests
+bunx playwright install chromium
+bun run test:e2e
+```
+
+浏览器测试使用37820/37821端口、临时数据库及虚构数据，退出后清理。
+桌面/移动端截图写入 `output/acceptance`。
+测试模型是可控模拟接口，不会使用你的模型密钥或产生真实模型费用。
+
+截至本地交付，远程部署、真实模型判定、真实 Claude Code / Codex 插件安装、
+Docker PostgreSQL与备份恢复演练仍需在对应运行环境中验证，不能由本地通过结果推定。

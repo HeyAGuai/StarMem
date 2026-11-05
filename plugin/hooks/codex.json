@@ -1,0 +1,8 @@
+{
+  "hooks": {
+    "SessionStart": [{ "matcher": "startup|resume|clear|compact", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT}}/plugin/run-hook.cjs\" codex", "timeout": 20 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT}}/plugin/run-hook.cjs\" codex", "timeout": 20 }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT}}/plugin/run-hook.cjs\" codex", "timeout": 20 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT:-${PLUGIN_ROOT}}/plugin/run-hook.cjs\" codex", "timeout": 20 }] }]
+  }
+}

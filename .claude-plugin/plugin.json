@@ -1,0 +1,8 @@
+{
+  "name": "starmem",
+  "version": "0.1.0",
+  "description": "星记 StarMem: local private memory and project-isolated team references",
+  "license": "Apache-2.0",
+  "hooks": "./plugin/hooks/claude.json",
+  "mcpServers": "./plugin/mcp.json"
+}

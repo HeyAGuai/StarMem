@@ -1,0 +1,97 @@
+import { Database } from "bun:sqlite";
+import { chmodSync } from "node:fs";
+import { join } from "node:path";
+import { dataDir, ensureDataDir } from "./config.ts";
+import { memoryContentSchema, type LocalMemory, type MemoryContent, type QueueState } from "../shared/types.ts";
+import { privacyReason, redactCapture, redactValue } from "../shared/privacy.ts";
+
+export class LocalStore {
+  db: Database;
+  constructor(dir = dataDir()) {
+    ensureDataDir(dir);
+    const file = join(dir, "starmem.db");
+    this.db = new Database(file, { create: true });
+    chmodSync(file, 0o600);
+    this.db.exec(`PRAGMA journal_mode=WAL;
+      CREATE TABLE IF NOT EXISTS memories (
+        id TEXT PRIMARY KEY, content TEXT NOT NULL, repo TEXT NOT NULL, cwd TEXT NOT NULL,
+        branch TEXT NOT NULL, commit_sha TEXT NOT NULL, agent TEXT NOT NULL, session_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+        attempts INTEGER NOT NULL DEFAULT 0, next_retry INTEGER, remote_id TEXT, approved TEXT
+      );
+      CREATE INDEX IF NOT EXISTS queue_due ON memories(state,next_retry);
+      CREATE TABLE IF NOT EXISTS events (
+        id TEXT PRIMARY KEY, session_id TEXT NOT NULL, agent TEXT NOT NULL, cwd TEXT NOT NULL,
+        event TEXT NOT NULL, content TEXT NOT NULL, blocked INTEGER NOT NULL, created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+  }
+  add(content: MemoryContent, meta: { repo: string; cwd: string; branch: string; commit: string; agent: string; session_id: string; created_at?: number; id?: string; blocked?: boolean }) {
+    const id = meta.id || crypto.randomUUID();
+    const parsed = memoryContentSchema.parse(content);
+    const reason = meta.blocked ? "private_content" : privacyReason(parsed)
+      || (!meta.repo ? "no_project_context" : !["claude", "codex"].includes(meta.agent) ? "agent_not_compatible" : null);
+    const safe = memoryContentSchema.parse(redactValue(parsed));
+    this.db.query(`INSERT OR IGNORE INTO memories
+      (id,content,repo,cwd,branch,commit_sha,agent,session_id,created_at,state,reason)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(id, JSON.stringify(safe), meta.repo, meta.cwd, meta.branch, meta.commit, meta.agent, meta.session_id,
+      meta.created_at ?? Date.now(), reason ? "local_only" : "pending_classification", reason ?? "");
+    return this.get(id)!;
+  }
+  get(id: string): LocalMemory | null {
+    const row = this.db.query("SELECT * FROM memories WHERE id=?").get(id) as Record<string, any> | null;
+    return row ? this.decode(row) : null;
+  }
+  list({ q = "", state = "", repo = "", queue = false, limit = 100, offset = 0 } = {}): LocalMemory[] {
+    const rows = this.db.query(`SELECT * FROM memories WHERE (?='' OR content LIKE ? ESCAPE '\\')
+      AND (?='' OR state=?) AND (?='' OR repo=?) AND (?=0 OR state IN ('pending_classification','approved','failed_retrying'))
+      ORDER BY created_at DESC LIMIT ? OFFSET ?`)
+      .all(q, `%${q.replace(/[\\%_]/g, "\\$&")}%`, state, state, repo, repo, queue ? 1 : 0, Math.min(limit, 200), offset) as Record<string, any>[];
+    return rows.map(r => this.decode(r));
+  }
+  due(now = Date.now()): LocalMemory[] {
+    return (this.db.query(`SELECT * FROM memories WHERE state IN ('pending_classification','approved','failed_retrying')
+      AND (next_retry IS NULL OR next_retry<=?) ORDER BY created_at LIMIT 30`).all(now) as Record<string, any>[]).map(r => this.decode(r));
+  }
+  update(id: string, values: Partial<Pick<LocalMemory, "state" | "reason" | "attempts" | "next_retry" | "remote_id" | "approved">>) {
+    const allowed = ["state", "reason", "attempts", "next_retry", "remote_id", "approved"] as const;
+    const keys = allowed.filter(k => k in values);
+    if (!keys.length) return;
+    this.db.query(`UPDATE memories SET ${keys.map(k => `${k}=?`).join(",")} WHERE id=?`)
+      .run(...keys.map(k => k === "approved" && values[k] !== null ? JSON.stringify(values[k]) : values[k] as string | number | null), id);
+  }
+  stats(): Record<string, number> {
+    const out: Record<string, number> = Object.fromEntries(["pending_classification", "approved", "uploaded", "local_only", "retracted", "failed_retrying"].map(s => [s, 0]));
+    for (const row of this.db.query("SELECT state,count(*) AS n FROM memories GROUP BY state").all() as { state: QueueState; n: number }[]) out[row.state] = row.n;
+    return out;
+  }
+  capture(event: { id: string; session_id: string; agent: string; cwd: string; event: string; content: string }) {
+    const safe = redactCapture(event.content);
+    this.db.query("INSERT OR IGNORE INTO events VALUES (?,?,?,?,?,?,?,?)")
+      .run(event.id, event.session_id, event.agent, event.cwd, event.event, safe.text, safe.blocked ? 1 : 0, Date.now());
+    this.db.exec("DELETE FROM events WHERE created_at < (unixepoch()*1000 - 86400000)");
+  }
+  events(session: string) {
+    return this.db.query("SELECT * FROM events WHERE session_id=? ORDER BY created_at,id LIMIT 60").all(session) as {
+      id: string; session_id: string; agent: string; cwd: string; event: string; content: string; blocked: number; created_at: number;
+    }[];
+  }
+  clearEvents(session: string, ids?: string[]) {
+    if (ids) {
+      const remove = this.db.query("DELETE FROM events WHERE session_id=? AND id=?");
+      this.db.transaction(() => { for (const id of ids) remove.run(session, id); })();
+    } else this.db.query("DELETE FROM events WHERE session_id=?").run(session);
+  }
+  meta(key: string): string | null {
+    return (this.db.query("SELECT value FROM metadata WHERE key=?").get(key) as { value: string } | null)?.value ?? null;
+  }
+  setMeta(key: string, value: string) {
+    this.db.query("INSERT OR REPLACE INTO metadata VALUES (?,?)").run(key, value);
+  }
+  private decode(row: Record<string, any>): LocalMemory {
+    return { ...JSON.parse(row.content), id: row.id, repo: row.repo, cwd: row.cwd, branch: row.branch, commit: row.commit_sha,
+      agent: row.agent, session_id: row.session_id, created_at: row.created_at, state: row.state, reason: row.reason,
+      attempts: row.attempts, next_retry: row.next_retry, remote_id: row.remote_id, approved: row.approved ? JSON.parse(row.approved) : null };
+  }
+  close() { this.db.close(); }
+}

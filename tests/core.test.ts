@@ -1,0 +1,142 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { normalizeRepo } from "../src/shared/repo.ts";
+import { privacyReason, redactCapture, safeFile } from "../src/shared/privacy.ts";
+import { LocalStore } from "../src/local/store.ts";
+import { retryDelay, SyncEngine, TeamClient } from "../src/local/sync.ts";
+import { classify } from "../src/local/model.ts";
+import { normalizeHook } from "../src/local/observer.ts";
+import { readConfig } from "../src/local/config.ts";
+import { parseAgentXml } from "../src/vendor/claude-mem/parser.ts";
+import type { MemoryContent, ProjectPolicy } from "../src/shared/types.ts";
+
+export const content: MemoryContent = { title: "Project isolation", type: "decision", summary: "Resolve repository membership on the server.", facts: ["Never trust client project identifiers."], decisions: [], fixes: [], constraints: [], files: ["src/auth.ts"] };
+const policy: ProjectPolicy = { id: crypto.randomUUID(), name: "Test", joined_at: 1, policy_version: 1, policy_prompt: "", repos: ["github.com/team/app"] };
+const dirs: string[] = [];
+const stores: LocalStore[] = [];
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), "starmem-test-"));
+  dirs.push(dir);
+  const store = new LocalStore(dir);
+  stores.push(store);
+  return { store, config: { ...readConfig(dir), connected_at: 1 } };
+}
+afterEach(() => { for (const store of stores.splice(0)) store.close(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true }); });
+
+describe("repository identity", () => {
+  test.each([
+    ["git@GitHub.com:Team/Repo.git", "github.com/team/repo"],
+    ["https://github.com/Team/Repo.git/", "github.com/team/repo"],
+    ["ssh://git@gitlab.example:2222/team/group/repo.git", "gitlab.example:2222/team/group/repo"],
+    ["gitlab.example:2222/team/group/repo", "gitlab.example:2222/team/group/repo"],
+    ["github.com/team/repo", "github.com/team/repo"],
+    ["file:///tmp/repo", null], ["https://github.com/team/repo?token=bad", null], ["", null],
+  ])("%s", (input, output) => expect(normalizeRepo(input)).toBe(output));
+});
+
+describe("privacy gates", () => {
+  test.each([
+    ["private", "<private>not shared</private>"], ["unclosed private", "<private>hidden"],
+    ["token", `sk-${"x".repeat(32)}`], ["credential", "api_key=example-test-only-value"],
+    ["email", "person@example.test"], ["unix path", "/Users/test/project/file.ts"],
+    ["windows path", "C:\\Users\\test\\file.ts"], ["env", "copied .env.local"],
+    ["raw tool output", '{"tool_output":"hello"}'],
+  ])("blocks %s", (_, input) => expect(privacyReason(input)).not.toBeNull());
+  test("keeps repository-relative files", () => {
+    expect(safeFile("src/auth.ts")).toBe(true);
+    expect(safeFile("../secret")).toBe(false);
+    expect(safeFile("/etc/passwd")).toBe(false);
+    expect(privacyReason(content)).toBeNull();
+  });
+  test("redacts before local capture and remembers privacy signal", () => {
+    const { store } = fixture();
+    store.capture({ id: "event", session_id: "one", agent: "claude", cwd: "/tmp", event: "Stop", content: "safe <private>hidden-text</private>" });
+    const event = store.events("one")[0];
+    expect(event.content).not.toContain("hidden-text");
+    expect(event.blocked).toBe(1);
+    const memory = store.add({ ...content, summary: "safe <private>hidden-text</private>" }, { repo: policy.repos[0], cwd: "/tmp", branch: "main", commit: "", agent: "claude", session_id: "one" });
+    expect(memory.state).toBe("local_only");
+    expect(memory.summary).not.toContain("hidden-text");
+  });
+});
+
+describe("classification and durable retries", () => {
+  test("validates model share and local decisions", async () => {
+    expect((await classify(content, policy, async () => JSON.stringify({ decision: "share", reason: "project_knowledge", memory: content }))).decision).toBe("share");
+    expect((await classify(content, policy, async () => JSON.stringify({ decision: "local", reason: "private" }))).decision).toBe("local");
+    for (const invalid of ["oops", "{}", '{"decision":"share"}', JSON.stringify({ decision: "share", reason: "project_knowledge", memory: { ...content, summary: "/Users/test/private" } })]) {
+      await expect(classify(content, policy, async () => invalid)).rejects.toThrow();
+    }
+  });
+  test("retry schedule follows agreed backoff", () => expect([1, 2, 3, 4, 5, 50].map(retryDelay)).toEqual([60000, 300000, 1800000, 7200000, 21600000, 21600000]));
+  test("retraction during model classification prevents upload", async () => {
+    const { store, config } = fixture();
+    let uploads = 0;
+    const team = new TeamClient("http://localhost", "fixture-only");
+    team.resolve = async () => policy;
+    team.call = async () => { uploads++; return { results: [{ id: "remote", status: "uploaded" }] }; };
+    const memory = store.add(content, { repo: policy.repos[0], cwd: "/tmp", branch: "main", commit: "", agent: "claude", session_id: "one" });
+    const engine = new SyncEngine(store, () => config, team, async () => {
+      await engine.retract(memory.id);
+      return JSON.stringify({ decision: "share", reason: "project_knowledge", memory: content });
+    });
+    await engine.process(memory);
+    expect(uploads).toBe(0);
+    expect(store.get(memory.id)?.state).toBe("retracted");
+  });
+  test("retraction while upload is in flight is compensated on the server", async () => {
+    const { store, config } = fixture();
+    const team = new TeamClient("http://localhost", "fixture-only");
+    team.resolve = async () => policy;
+    const memory = store.add(content, { repo: policy.repos[0], cwd: "/tmp", branch: "main", commit: "", agent: "claude", session_id: "one" });
+    const calls: string[] = [];
+    team.call = async path => {
+      calls.push(path);
+      if (path.endsWith("/batch")) await engine.retract(memory.id);
+      return { results: [{ id: "remote", status: "uploaded" }] };
+    };
+    const engine = new SyncEngine(store, () => config, team, async () => JSON.stringify({ decision: "share", reason: "project_knowledge", memory: content }));
+    await engine.process(memory);
+    expect(calls).toEqual(["/v1/team/memories/batch", "/v1/team/memories/remote/retract"]);
+    expect(store.get(memory.id)?.state).toBe("retracted");
+  });
+  test.each(["no_project_context", "repo_not_registered", "agent_not_compatible", "historical_memory", "model_invalid_output", "local", "share"])("queue %s", async scenario => {
+    const { store, config } = fixture();
+    let uploads = 0;
+    const team = new TeamClient("http://localhost", "fixture-not-a-real-key");
+    team.resolve = async () => scenario === "repo_not_registered" ? null : policy;
+    team.call = async () => { uploads++; return { results: [{ id: "remote", status: "uploaded" }] }; };
+    const memory = store.add(content, { repo: scenario === "no_project_context" ? "" : policy.repos[0], cwd: "/tmp", branch: "main", commit: "",
+      agent: scenario === "agent_not_compatible" ? "unknown" : "claude", session_id: "one", created_at: scenario === "historical_memory" ? 1 : Date.now() });
+    if (scenario === "historical_memory") config.connected_at = Date.now();
+    const engine = new SyncEngine(store, () => config, team, async () => scenario === "model_invalid_output" ? "bad-json" :
+      JSON.stringify(scenario === "local" ? { decision: "local", reason: "private" } : { decision: "share", reason: "project_knowledge", memory: content }));
+    await engine.process(memory);
+    const saved = store.get(memory.id)!;
+    expect(uploads).toBe(scenario === "share" ? 1 : 0);
+    expect(saved.state).toBe(scenario === "share" ? "uploaded" : scenario === "model_invalid_output" ? "failed_retrying" : "local_only");
+    if (scenario === "model_invalid_output") {
+      expect(saved.attempts).toBe(1);
+      expect(saved.next_retry!).toBeGreaterThan(Date.now());
+      expect(store.due()).toHaveLength(0);
+    }
+  });
+});
+
+describe("upstream parser and agent compatibility contract", () => {
+  test("retains observation and progress summary XML support", () => {
+    const result = parseAgentXml("<observation><type>decision</type><title>A &amp; B</title><narrative>Verified change</narrative><facts><fact>One</fact></facts></observation>");
+    expect(result.valid && result.observations[0].title).toBe("A & B");
+    expect(parseAgentXml("<summary><request>Test</request><completed>Done</completed></summary>").valid).toBe(true);
+  });
+  test.each(["claude", "codex"])("%s requires stable session, directory and deterministic event ID", agent => {
+    const raw = { session_id: "one", cwd: "/tmp", hook_event_name: "PostToolUse", tool_use_id: "tool-one", tool_name: "Read", tool_input: { file_path: "src/auth.ts" }, tool_response: "result" };
+    expect(normalizeHook(agent, raw)).toEqual(normalizeHook(agent, raw));
+    expect(() => normalizeHook(agent, { ...raw, session_id: undefined })).toThrow();
+    expect(() => normalizeHook(agent, { ...raw, cwd: undefined })).toThrow();
+    expect(() => normalizeHook(agent, { ...raw, hook_event_name: "Unknown" })).toThrow();
+  });
+  test("unknown agents cannot upload", () => expect(() => normalizeHook("other", {})).toThrow());
+});

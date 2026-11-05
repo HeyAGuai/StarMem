@@ -1,0 +1,119 @@
+import { test, expect } from "@playwright/test";
+import { randomBytes } from "node:crypto";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+
+const teamUrl = "http://127.0.0.1:37821";
+const localUrl = "http://127.0.0.1:37820";
+const output = join(import.meta.dirname, "../output/acceptance");
+const password = `A1!${randomBytes(24).toString("base64url")}`;
+
+test("team workflows, permissions, locale persistence and responsive layouts", async ({ page, request }) => {
+  await mkdir(output, { recursive: true });
+  const errors: string[] = [];
+  page.on("pageerror", e => errors.push(e.name));
+  await page.goto(teamUrl);
+  await expect(page.getByRole("heading", { name: "创建星记团队" })).toBeVisible();
+  await page.getByLabel("团队名称", { exact: true }).fill("星记验收团队");
+  await page.getByLabel("名称", { exact: true }).fill("验收管理员");
+  await page.getByLabel("邮箱", { exact: true }).fill("test-admin@example.test");
+  await page.getByLabel("密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "创建团队", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "项目记忆", exact: true })).toBeVisible();
+  await page.getByRole("navigation").getByRole("button", { name: "项目", exact: true }).click();
+  await page.getByRole("button", { name: "新建项目", exact: true }).first().click();
+  await page.getByRole("dialog").getByLabel("名称", { exact: true }).fill("星记验收项目");
+  await page.getByRole("dialog").getByLabel("描述").fill("浏览器验收数据，位于隔离测试环境");
+  await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await expect(page.getByRole("cell", { name: "星记验收项目", exact: false })).toBeVisible();
+  await page.getByRole("navigation").getByRole("button", { name: "仓库", exact: true }).click();
+  await page.getByRole("button", { name: "添加仓库", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("仓库", { exact: true }).fill("git@github.com:starmem-fixture/app.git");
+  await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await expect(page.getByText("github.com/starmem-fixture/app", { exact: true })).toBeVisible();
+  await page.getByRole("navigation").getByRole("button", { name: "设备密钥", exact: true }).click();
+  await page.getByRole("button", { name: "签发设备密钥", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("设备名称").fill("浏览器验收设备");
+  await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
+  await expect(page.getByRole("heading", { name: "设备密钥已签发" })).toBeVisible();
+  const key = await page.getByRole("dialog").getByLabel("设备密钥", { exact: true }).inputValue();
+  await page.getByRole("dialog").getByRole("button", { name: "关闭", exact: true }).last().click();
+  const upload = await request.post(`${teamUrl}/v1/team/memories/batch`, { headers: { Authorization: `Bearer ${key}` },
+    data: { memories: [
+      { client_memory_id: crypto.randomUUID(), title: "项目隔离由服务端统一校验", type: "decision", summary: "设备身份、成员关系与仓库白名单共同决定共享项目，客户端不能指定项目权限。", facts: ["两个仓库可以绑定到同一个项目"], decisions: [], fixes: [], constraints: [], files: ["src/server/auth.ts"],
+        repo: "github.com/starmem-fixture/app", branch: "main", commit: "", agent: "claude", created_at: Date.now(), policy_version: 1 },
+      { client_memory_id: crypto.randomUUID(), title: "模型失败后的持久化重试", type: "bugfix", summary: "判定超时或输出无效时，记忆在本机等待重试，不会绕过判定上传。", facts: [], decisions: [], fixes: ["使用持久化上传队列"], constraints: [], files: ["src/local/sync.ts"],
+        repo: "github.com/starmem-fixture/app", branch: "main", commit: "", agent: "codex", created_at: Date.now(), policy_version: 1 },
+    ] } });
+  expect(upload.status()).toBe(200);
+  await page.getByRole("navigation").getByRole("button", { name: "项目记忆", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "项目隔离由服务端统一校验" })).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.screenshot({ path: join(output, "team-desktop-zh.png"), fullPage: true });
+  await page.getByLabel("搜索记忆").fill("持久化重试");
+  await page.getByRole("button", { name: "搜索", exact: true }).click();
+  await expect(page.locator(".memory-row")).toHaveCount(1);
+  await page.getByLabel("搜索记忆").fill("");
+  await page.getByRole("button", { name: "搜索", exact: true }).click();
+  await expect(page.locator(".memory-row")).toHaveCount(2);
+  await page.getByLabel("语言").selectOption("en-US");
+  await expect(page.getByRole("heading", { name: "Project memories", exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Project memories", exact: true })).toBeVisible();
+  await page.screenshot({ path: join(output, "team-desktop-en.png"), fullPage: true });
+  await page.getByLabel("Language").selectOption("zh-CN");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "项目记忆", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("navigation")).not.toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: join(output, "team-mobile-zh.png"), fullPage: true });
+  await page.getByRole("button", { name: "概览", exact: true }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "成员", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "成员", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByRole("navigation").getByRole("button", { name: "审计记录", exact: true }).click();
+  await expect(page.getByRole("cell", { name: "共享记忆", exact: true }).first()).toBeVisible();
+  await page.getByRole("navigation").getByRole("button", { name: "项目记忆", exact: true }).click();
+  await page.getByRole("heading", { name: "模型失败后的持久化重试" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "撤回", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.locator(".memory-row")).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test("local dashboard, private note, queue, settings and locale persistence", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto(localUrl);
+  await expect(page.getByRole("heading", { name: "本机私有", exact: true })).toBeVisible();
+  await expect(page.locator(".memory-row")).toHaveCount(2);
+  await page.screenshot({ path: join(output, "local-desktop-zh.png"), fullPage: true });
+  await page.getByRole("button", { name: "新增记忆", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("标题", { exact: true }).fill("浏览器新增的本机记忆");
+  await page.getByRole("dialog").getByLabel("摘要", { exact: true }).fill("这条记忆由本机看板创建。");
+  await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await expect(page.locator(".memory-row")).toHaveCount(3);
+  await page.getByRole("navigation").getByRole("button", { name: "上传队列", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "上传队列", exact: true })).toBeVisible();
+  await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
+  await expect(page.getByLabel("团队服务地址")).toBeVisible();
+  await page.getByLabel("语言").selectOption("en-US");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Private memories", exact: true })).toBeVisible();
+  await page.getByLabel("Language").selectOption("zh-CN");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "本机私有", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("navigation")).not.toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: join(output, "local-mobile-zh.png"), fullPage: true });
+  await page.getByRole("button", { name: "概览", exact: true }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
+  await expect(page.getByRole("navigation")).not.toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: join(output, "local-settings-mobile-zh.png"), fullPage: true });
+});

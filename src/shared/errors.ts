@@ -1,0 +1,27 @@
+export class AppError extends Error {
+  constructor(public code: string, public status = 400) {
+    super(code);
+  }
+}
+
+const messages: Record<string, [string, string]> = {
+  unauthorized: ["请先登录或检查设备密钥", "Sign in or check your device key"],
+  forbidden: ["没有此项目的访问权限", "You do not have access to this project"],
+  not_found: ["记录不存在或已撤回", "Record not found or retracted"],
+  invalid_input: ["输入内容不符合要求", "Invalid input"],
+  invalid_credentials: ["邮箱或密码不正确", "Incorrect email or password"],
+  already_initialized: ["团队已经初始化", "The team is already initialized"],
+  setup_required: ["请先创建管理员账号", "Create an administrator account first"],
+  sensitive_content: ["内容未通过隐私检查", "Content did not pass the privacy check"],
+  invalid_policy: ["项目判定规则已更新，请重新判定", "Project policy changed; classify again"],
+  historical_memory: ["只能共享加入项目后产生的新记忆", "Only new memories created after joining can be shared"],
+  conflict: ["记录已存在或操作冲突", "Record already exists or operation conflicts"],
+  rate_limited: ["请求过于频繁，请稍后重试", "Too many requests; try again later"],
+  invalid_origin: ["请求来源不受信任", "Untrusted request origin"],
+  internal_error: ["服务暂时不可用", "Service temporarily unavailable"],
+  retracted: ["该记忆已被撤回或删除", "This memory was retracted or deleted"],
+};
+
+export function errorMessage(code: string, language: string) {
+  return (messages[code] ?? messages.internal_error)[language.startsWith("en") ? 1 : 0];
+}

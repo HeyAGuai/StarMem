@@ -1,0 +1,16 @@
+{
+  "name": "starmem",
+  "version": "0.1.0",
+  "description": "星记 StarMem: local private memory and project-isolated team references",
+  "license": "Apache-2.0",
+  "hooks": "./plugin/hooks/codex.json",
+  "mcpServers": "./plugin/mcp.json",
+  "interface": {
+    "displayName": "星记 StarMem",
+    "shortDescription": "本机私有记忆与团队项目记忆",
+    "longDescription": "Private local observations, fail-closed sharing classification and read-only project memory.",
+    "category": "Productivity",
+    "capabilities": ["Interactive", "Write"],
+    "brandColor": "#087B68"
+  }
+}

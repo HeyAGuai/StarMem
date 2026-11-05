@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.starmem/
+.env
+.env.*
+!.env.example
+.firecrawl/
+test-results/
+playwright-report/
+output/
+backups/
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
