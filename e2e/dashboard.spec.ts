@@ -12,19 +12,37 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await mkdir(output, { recursive: true });
   const errors: string[] = [];
   page.on("pageerror", e => errors.push(e.name));
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(teamUrl);
   await expect(page.getByRole("heading", { name: "设置管理员账号" })).toBeVisible();
   expect(await page.locator(".login-form input").evaluateAll(inputs => inputs.map(input => input.getAttribute("name"))))
-    .toEqual(["name", "email", "password", "team", "setupToken"]);
+    .toEqual(["name", "email", "password"]);
+  await page.screenshot({ path: join(output, "setup-desktop-zh.png"), fullPage: true });
   await page.getByLabel("语言").selectOption("en-US");
   await expect(page.getByRole("heading", { name: "Set up administrator account" })).toBeVisible();
   await expect(page.getByLabel("Administrator email", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Create administrator account", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
   await page.getByLabel("Language").selectOption("zh-CN");
-  await page.getByLabel("团队名称", { exact: true }).fill("星记验收团队");
   await page.getByLabel("管理员姓名", { exact: true }).fill("验收管理员");
   await page.getByLabel("管理员邮箱", { exact: true }).fill("test-admin@example.test");
   await page.getByLabel("管理员密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "显示密码", exact: true }).click();
+  expect(await page.getByLabel("管理员密码", { exact: true }).getAttribute("type")).toBe("text");
+  await page.getByRole("button", { name: "隐藏密码", exact: true }).click();
+  await page.getByRole("button", { name: "继续", exact: true }).click();
+  await page.getByLabel("团队名称", { exact: true }).fill("星记验收团队");
+  await page.getByRole("button", { name: "上一页", exact: true }).click();
+  // Keep assertions on secret fields boolean so failures cannot print credentials.
+  expect(await page.getByLabel("管理员密码", { exact: true }).inputValue() === password).toBe(true);
+  await page.getByRole("button", { name: "继续", exact: true }).click();
+  await expect(page.getByLabel("团队名称", { exact: true })).toHaveValue("星记验收团队");
+  await page.setViewportSize({ width: 320, height: 740 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: join(output, "setup-step2-mobile-zh.png"), fullPage: true });
+  await page.getByLabel("语言").selectOption("en-US");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByLabel("Language").selectOption("zh-CN");
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.route("**/api/auth/setup", route => route.fulfill({
     status: 401, contentType: "application/json", body: JSON.stringify({ error: { code: "invalid_setup_token" } }),
   }));
@@ -36,6 +54,9 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await page.unroute("**/api/auth/setup");
   await page.getByRole("button", { name: "创建管理员账号", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目记忆", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "准备你的第一个项目", exact: true })).toBeVisible();
+  await page.getByRole("navigation").getByRole("button", { name: "成员", exact: true }).click();
+  await expect(page.getByRole("cell", { name: "test-admin@example.test", exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "项目", exact: true }).click();
   await page.getByRole("button", { name: "新建项目", exact: true }).first().click();
   await page.getByRole("dialog").getByLabel("名称", { exact: true }).fill("星记验收项目");
@@ -48,6 +69,12 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await page.getByRole("dialog").getByLabel("仓库", { exact: true }).fill("git@github.com:starmem-fixture/app.git");
   await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
+  await expect(page.getByText("github.com/starmem-fixture/app", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("github.com/starmem-fixture/app", { exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "项目", exact: true })).toBeVisible();
+  await page.goForward();
   await expect(page.getByText("github.com/starmem-fixture/app", { exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "设备密钥", exact: true }).click();
   await page.getByRole("button", { name: "签发设备密钥", exact: true }).click();
@@ -98,6 +125,12 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await page.getByRole("dialog").getByRole("button", { name: "撤回", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
   await expect(page.locator(".memory-row")).toHaveCount(1);
+  await page.getByRole("button", { name: "退出登录", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "登录星记", exact: true })).toBeVisible();
+  await page.screenshot({ path: join(output, "login-desktop-zh.png"), fullPage: true });
+  await page.setViewportSize({ width: 320, height: 740 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: join(output, "login-mobile-zh.png"), fullPage: true });
   expect(errors).toEqual([]);
 });
 
@@ -119,10 +152,12 @@ test("local dashboard, private note, queue, settings and locale persistence", as
   await expect(page.getByLabel("团队服务地址")).toBeVisible();
   await page.getByLabel("语言").selectOption("en-US");
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Private memories", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
   await page.getByLabel("Language").selectOption("zh-CN");
   await page.reload();
-  await expect(page.getByRole("heading", { name: "本机私有", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeVisible();
+  await page.getByRole("navigation").getByRole("button", { name: "本机私有", exact: true }).click();
+  await expect(page.locator(".memory-row")).toHaveCount(3);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("navigation")).not.toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -132,4 +167,41 @@ test("local dashboard, private note, queue, settings and locale persistence", as
   await expect(page.getByRole("navigation")).not.toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: join(output, "local-settings-mobile-zh.png"), fullPage: true });
+});
+
+test("public bilingual guide, downloads and mobile topics", async ({ page, request }) => {
+  await page.goto(`${teamUrl}/#guide`);
+  await expect(page.getByRole("heading", { name: "使用教程", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "创建账号与团队", exact: true })).toBeVisible();
+  await page.screenshot({ path: join(output, "guide-desktop-zh.png"), fullPage: true });
+  const downloadReady = page.waitForEvent("download");
+  await page.getByRole("link", { name: "下载教程", exact: true }).click();
+  expect((await downloadReady).suggestedFilename()).toBe("StarMem-user-guide.md");
+  for (const [url, text] of [["/user-guide.md", "星记 StarMem 使用教程"], ["/user-guide.en.md", "StarMem User Guide"]]) {
+    const response = await request.get(`${teamUrl}${url}`);
+    expect(response.status()).toBe(200);
+    expect(response.headers()["content-type"]).toContain("text/markdown");
+    expect(await response.text()).toContain(text);
+  }
+  const toc = page.getByRole("navigation", { name: "使用教程", exact: true });
+  await toc.getByRole("button", { name: "安装本机与连接团队", exact: false }).click();
+  await expect(page.locator("pre")).toContainText("bun install --frozen-lockfile");
+  await page.getByLabel("语言").selectOption("en-US");
+  await expect(page.getByRole("heading", { name: "Local installation", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Download guide" })).toHaveAttribute("href", "/user-guide.en.md");
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    const buttons = page.locator(".guide-topics button");
+    for (let i = 0; i < 6; i++) {
+      await buttons.nth(i).click();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    }
+  }
+  await page.getByLabel("Language").selectOption("zh-CN");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: join(output, "guide-mobile-zh.png"), fullPage: true });
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "使用教程", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "返回工作空间", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "登录星记", exact: true })).toBeVisible();
 });

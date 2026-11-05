@@ -13,6 +13,15 @@ export const securityHeaders: MiddlewareHandler = async (c, next) => {
 
 export function mountUi(app: Hono) {
   const dir = join(import.meta.dir, "../dist/ui");
+  app.on("GET", ["/user-guide.md", "/user-guide.en.md"], async c => {
+    const name = c.req.path.slice(1);
+    const file = Bun.file(join(dir, name));
+    if (!await file.exists()) return c.notFound();
+    return new Response(file, { headers: {
+      "Content-Type": "text/markdown; charset=utf-8",
+      "Content-Disposition": `attachment; filename="StarMem-${name}"`,
+    } });
+  });
   app.get("/assets/*", async c => {
     const file = c.req.path.replace("/assets/", "");
     if (!/^[\w.-]+\.(?:js|css|png|webp|ico)$/.test(file)) return c.notFound();

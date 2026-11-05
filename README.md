@@ -4,6 +4,13 @@
 这是独立产品，不是 Claude-Mem 官方版本。来源、许可证与复用范围见
 [UPSTREAM.md](UPSTREAM.md)、[LICENSE](LICENSE) 和 [NOTICE](NOTICE)。
 
+## 使用教程
+
+登录页、后台侧栏和顶部均提供「使用教程」入口，未登录也可阅读。
+教程覆盖管理员初始化、项目与成员、设备连接、本机模型、Agent/MCP 和常见问题。
+文档版：[中文教程](docs/USER_GUIDE.md) · [English guide](docs/USER_GUIDE.en.md)。
+页面内支持语言切换和下载对应语言的 Markdown 教程。
+
 ## 本机启动
 
 依赖：Bun 1.3+、Node.js 20+ 和 Git。
@@ -34,7 +41,8 @@ bun run dev
 bun run dev:team
 ```
 
-打开 `http://127.0.0.1:37721`，首次使用先设置管理员账号，并填写团队名称。
+打开 `http://127.0.0.1:37721`，首次使用先填写管理员姓名、邮箱和密码，点击「继续」，
+再填写团队名称和初始化凭证。返回上一步会保留输入。已有管理员时直接登录。
 开发模式使用 PGlite（嵌入式 PostgreSQL），数据位于 `~/.starmem/team-dev`。
 生产环境使用 PostgreSQL，不允许启用嵌入式模式。
 

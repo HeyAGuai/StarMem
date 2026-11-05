@@ -65,9 +65,13 @@ afterAll(async () => { await db.close(); });
 describe("team identity and project boundaries", () => {
   test("setup token failures have a specific localized error", async () => {
     const previousToken = process.env.STARMEM_SETUP_TOKEN;
+    expect((await (await request("/api/info")).json()).setup_token_required).toBe(!!previousToken);
     const token = opaqueToken();
     process.env.STARMEM_SETUP_TOKEN = token;
     try {
+      const info = await (await request("/api/info")).json();
+      expect(info.setup_token_required).toBe(true);
+      expect(JSON.stringify(info).includes(token)).toBe(false);
       const invalidHeaders: Record<string, string>[] = [{}, { "X-Setup-Token": opaqueToken() }];
       for (const language of ["zh-CN", "en-US"]) {
         for (const headers of invalidHeaders) {

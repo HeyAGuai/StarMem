@@ -45,7 +45,7 @@ export function createTeamApp(db: Sql) {
   });
   app.get("/api/info", async c => {
     const [row] = await db.query("SELECT count(*)::int AS count FROM users");
-    return c.json({ product: "StarMem", mode: "team", setup_required: row.count === 0 });
+    return c.json({ product: "StarMem", mode: "team", setup_required: row.count === 0, setup_token_required: !!process.env.STARMEM_SETUP_TOKEN });
   });
   app.get("/health", c => c.json({ status: "ok", product: "StarMem" }));
   app.post("/api/auth/setup", async c => {

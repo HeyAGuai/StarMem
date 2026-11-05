@@ -1,0 +1,107 @@
+# StarMem User Guide
+
+## 1. Accounts and Team
+
+On the first deployment, enter the administrator name, email and a password of at
+least 12 characters. Select Continue, then enter the team name and setup token
+provided by the deployment administrator. Going back preserves entered values.
+An initialized team shows the sign-in form.
+Team administrators create accounts under Members > Account > Create account.
+
+| Credential | Purpose |
+|---|---|
+| Account password | Website sign-in |
+| Setup token | One-time team initialization |
+| Device key | Connect one member computer |
+| Model key | Call models locally |
+
+An account password cannot replace a setup token.
+Local development without a configured token allows this field to be empty.
+Production deployments require a setup token.
+
+## 2. Projects, Repositories and Members
+
+1. Open Projects > New project and enter its name and description.
+2. Run `git remote get-url origin` in each business repository.
+3. Register the origin under Repositories > Add repository. HTTPS and SSH work.
+4. Register each repository separately for projects spanning several repositories.
+5. Create member accounts, then add those accounts to the selected project.
+
+Having an account does not grant project access. Team administrators also need
+project membership to read project memories. Register Git origins, not local paths.
+
+## 3. Local Installation and Connection
+
+Install Git, Bun 1.3+ and Node.js 20+. You need read access to this private repository.
+
+```sh
+git clone https://github.com/shibiao97/StarMem.git
+cd StarMem
+bun install --frozen-lockfile
+bun run build
+bun run start
+```
+
+Keep the service running and open http://127.0.0.1:37720. The local dashboard only
+listens on loopback and does not require website sign-in.
+
+1. Sign in to the team website and issue a separate device key for this computer.
+2. Copy and save it immediately. The full key is shown only once.
+3. Open local Settings and enter https://agent.starai.chat and your device key.
+4. Enter your model API URL, model name, API type and personal model key.
+5. Save and check the connection and model configuration status.
+
+Model keys stay local. Empty key fields preserve existing keys when saving.
+Memories predating team connection or project membership do not upload.
+Manually created notes stay local.
+
+## 4. Agents and MCP
+
+MCP exposes read-only `project_search` and `project_brief`. MCP alone does not
+collect sessions. Replace the absolute path below and adapt this generic stdio
+example to your client. Bun must be on the client PATH. Run MCP in the target Git
+repository so its origin identifies the project.
+
+```json
+{
+  "mcpServers": {
+    "starmem": {
+      "command": "/ABSOLUTE/PATH/TO/StarMem/bin/starmem",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+The repository includes `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`
+and `plugin/hooks/`. Automatic collection also needs Hooks, the local service and
+a model. Check your client's version and supported plugin format before installing.
+Enable only one of StarMem or Claude-Mem collection in the same Agent.
+
+Event contracts and simulated pipelines have passed tests. Real Claude/Codex
+client installation remains unverified. This is not a verified one-command installer.
+
+## 5. Daily Use
+
+1. Browse Private memories locally and inspect classification and retry states in Upload queue.
+2. Select a project on the team website and search Project memories.
+3. Authors can retract their memories. Project administrators can delete project memories.
+
+Only new structured summaries passing local privacy checks and model sharing
+classification upload. Raw sessions, prompts and tool outputs are not sent to the
+team server. Retraction removes online content; older backups expire on schedule.
+
+## 6. Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| Missing project | Ask an administrator to add project membership |
+| No shared memories | Git origin, repository registration, membership, local connection and model |
+| Invalid device key | Account ownership, key revocation and account status |
+| Model not configured | Model URL, name and personal key in local Settings |
+| Repeated retries | Read the local record reason, fix configuration, then Retry |
+| Incorrect setup token | Ask the deployment administrator for the token |
+
+Retry backoff: 1 minute, 5 minutes, 30 minutes, 2 hours, then every 6 hours.
+Failures never bypass sharing classification. When asking for help, share the
+error code, time and page. Never share passwords, keys or complete raw sessions.
