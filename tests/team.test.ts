@@ -63,6 +63,29 @@ beforeAll(async () => {
 afterAll(async () => { await db.close(); });
 
 describe("team identity and project boundaries", () => {
+  test("setup token failures have a specific localized error", async () => {
+    const previousToken = process.env.STARMEM_SETUP_TOKEN;
+    const token = opaqueToken();
+    process.env.STARMEM_SETUP_TOKEN = token;
+    try {
+      const invalidHeaders: Record<string, string>[] = [{}, { "X-Setup-Token": opaqueToken() }];
+      for (const language of ["zh-CN", "en-US"]) {
+        for (const headers of invalidHeaders) {
+          const response = await request("/api/auth/setup", { body: {}, headers: { ...headers, "Accept-Language": language } });
+          const result = await response.json();
+          expect(response.status).toBe(401);
+          expect(result.error.code).toBe("invalid_setup_token");
+          expect(result.error.message).toBe(language === "zh-CN"
+            ? "初始化凭证不正确，请使用部署时生成的凭证"
+            : "Incorrect setup token. Use the token generated during deployment.");
+        }
+      }
+      expect((await request("/api/auth/setup", { body: {}, headers: { "X-Setup-Token": token } })).status).toBe(400);
+    } finally {
+      if (previousToken === undefined) delete process.env.STARMEM_SETUP_TOKEN;
+      else process.env.STARMEM_SETUP_TOKEN = previousToken;
+    }
+  });
   test("setup is one-time and passwords are hashed", async () => {
     expect((await request("/api/auth/setup", { body: { email: "duplicate@example.test", name: "Dup", password, team: "Dup" } })).status).toBe(409);
     expect((await db.query("SELECT password_hash FROM users")).every(u => !u.password_hash.includes(password))).toBe(true);

@@ -10,6 +10,7 @@ const messages: Record<string, [string, string]> = {
   not_found: ["记录不存在或已撤回", "Record not found or retracted"],
   invalid_input: ["输入内容不符合要求", "Invalid input"],
   invalid_credentials: ["邮箱或密码不正确", "Incorrect email or password"],
+  invalid_setup_token: ["初始化凭证不正确，请使用部署时生成的凭证", "Incorrect setup token. Use the token generated during deployment."],
   already_initialized: ["团队已经初始化", "The team is already initialized"],
   setup_required: ["请先创建管理员账号", "Create an administrator account first"],
   sensitive_content: ["内容未通过隐私检查", "Content did not pass the privacy check"],

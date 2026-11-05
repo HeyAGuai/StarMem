@@ -50,7 +50,7 @@ export function createTeamApp(db: Sql) {
   app.get("/health", c => c.json({ status: "ok", product: "StarMem" }));
   app.post("/api/auth/setup", async c => {
     if (process.env.STARMEM_SETUP_TOKEN) {
-      if (hash(c.req.header("X-Setup-Token") || "") !== hash(process.env.STARMEM_SETUP_TOKEN)) throw new AppError("unauthorized", 401);
+      if (hash(c.req.header("X-Setup-Token") || "") !== hash(process.env.STARMEM_SETUP_TOKEN)) throw new AppError("invalid_setup_token", 401);
     } else if (process.env.NODE_ENV === "production") throw new AppError("setup_required", 403);
     const body = await json(c, accountSchema.extend({ team: nameSchema }));
     const userId = crypto.randomUUID();

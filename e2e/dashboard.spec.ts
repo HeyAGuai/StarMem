@@ -25,6 +25,15 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await page.getByLabel("管理员姓名", { exact: true }).fill("验收管理员");
   await page.getByLabel("管理员邮箱", { exact: true }).fill("test-admin@example.test");
   await page.getByLabel("管理员密码", { exact: true }).fill(password);
+  await page.route("**/api/auth/setup", route => route.fulfill({
+    status: 401, contentType: "application/json", body: JSON.stringify({ error: { code: "invalid_setup_token" } }),
+  }));
+  await page.getByRole("button", { name: "创建管理员账号", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText("初始化凭证不正确，请使用部署时生成的凭证");
+  await page.getByLabel("语言").selectOption("en-US");
+  await expect(page.getByRole("alert")).toHaveText("Incorrect setup token. Use the token generated during deployment.");
+  await page.getByLabel("Language").selectOption("zh-CN");
+  await page.unroute("**/api/auth/setup");
   await page.getByRole("button", { name: "创建管理员账号", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目记忆", exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "项目", exact: true }).click();
