@@ -34,7 +34,7 @@ bun run dev
 bun run dev:team
 ```
 
-打开 `http://127.0.0.1:37721`，首次使用创建团队及管理员。
+打开 `http://127.0.0.1:37721`，首次使用先设置管理员账号，并填写团队名称。
 开发模式使用 PGlite（嵌入式 PostgreSQL），数据位于 `~/.starmem/team-dev`。
 生产环境使用 PostgreSQL，不允许启用嵌入式模式。
 
@@ -157,7 +157,7 @@ hook 支持 `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Stop`。
 2. 按 `.env.example` 在服务器创建受保护的 `.env`，填写随机数据库密码及初始化凭证。
    数据库密码请使用至少32位字母数字随机值，避免 URL 保留字符。
 3. 运行 `docker compose up -d --build`。
-4. 打开 `https://agent.starai.chat`，用初始化凭证创建首个管理员。
+4. 打开 `https://agent.starai.chat`，在「设置管理员账号」页填写管理员信息、团队名称及初始化凭证。
 5. 创建完成后关闭/轮换初始化凭证；接口也会拒绝再次初始化。
 6. 完成一次备份恢复演练，再开放团队使用。
 

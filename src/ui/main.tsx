@@ -87,10 +87,11 @@ function Login({ setup, onLogin }: { setup: boolean; onLogin: () => void }) {
       try { await api(`/api/auth/${setup ? "setup" : "login"}`, data, undefined, setupToken ? { "X-Setup-Token": setupToken } : {}); onLogin(); }
       catch (e) { setError(code(e)); } finally { setBusy(false); }
     }}>
-      {setup && <><label>{t("teamName")}<input name="team" required maxLength={100} /></label><label>{t("name")}<input name="name" required maxLength={80} /></label></>}
-      <label>{t("email")}<input name="email" type="email" required autoComplete="username" maxLength={200} /></label>
-      <label>{t("password")}<input name="password" type="password" required minLength={setup ? 12 : 1} maxLength={128} autoComplete={setup ? "new-password" : "current-password"} placeholder={setup ? t("passwordHint") : ""} /></label>
-      {setup && <label>{t("setupToken")}<input name="setupToken" type="password" autoComplete="off" /></label>}
+      {setup && <label>{t("adminName")}<input name="name" required maxLength={80} autoComplete="name" /></label>}
+      <label>{t(setup ? "adminEmail" : "email")}<input name="email" type="email" required autoComplete="username" maxLength={200} /></label>
+      <label>{t(setup ? "adminPassword" : "password")}<input name="password" type="password" required minLength={setup ? 12 : 1} maxLength={128} autoComplete={setup ? "new-password" : "current-password"} placeholder={setup ? t("passwordHint") : ""} /></label>
+      {setup && <><label>{t("teamName")}<input name="team" required maxLength={100} /></label>
+        <label>{t("setupToken")}<input name="setupToken" type="password" autoComplete="off" /></label></>}
       {error && <div role="alert" className="error">{t(error)}</div>}
       <button className="primary full" disabled={busy}>{busy ? <LoaderCircle size={17} className="spin" /> : <ArrowRight size={17} />}{t(setup ? "setup" : "signIn")}</button>
     </form></section><div className="login-foot">StarMem · {t("footerTeam")}</div></main>;

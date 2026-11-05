@@ -13,12 +13,19 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   const errors: string[] = [];
   page.on("pageerror", e => errors.push(e.name));
   await page.goto(teamUrl);
-  await expect(page.getByRole("heading", { name: "创建星记团队" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "设置管理员账号" })).toBeVisible();
+  expect(await page.locator(".login-form input").evaluateAll(inputs => inputs.map(input => input.getAttribute("name"))))
+    .toEqual(["name", "email", "password", "team", "setupToken"]);
+  await page.getByLabel("语言").selectOption("en-US");
+  await expect(page.getByRole("heading", { name: "Set up administrator account" })).toBeVisible();
+  await expect(page.getByLabel("Administrator email", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create administrator account", exact: true })).toBeVisible();
+  await page.getByLabel("Language").selectOption("zh-CN");
   await page.getByLabel("团队名称", { exact: true }).fill("星记验收团队");
-  await page.getByLabel("名称", { exact: true }).fill("验收管理员");
-  await page.getByLabel("邮箱", { exact: true }).fill("test-admin@example.test");
-  await page.getByLabel("密码", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "创建团队", exact: true }).click();
+  await page.getByLabel("管理员姓名", { exact: true }).fill("验收管理员");
+  await page.getByLabel("管理员邮箱", { exact: true }).fill("test-admin@example.test");
+  await page.getByLabel("管理员密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "创建管理员账号", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目记忆", exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "项目", exact: true }).click();
   await page.getByRole("button", { name: "新建项目", exact: true }).first().click();
