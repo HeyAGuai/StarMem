@@ -57,7 +57,7 @@ Manually created notes stay local.
 
 ## 4. Agents and MCP
 
-MCP exposes read-only `project_search` and `project_brief`. MCP alone does not
+MCP exposes read-only `project_search`, `project_brief`, and `project_handoff`. MCP alone does not
 collect sessions. Replace the absolute path below and adapt this generic stdio
 example to your client. Bun must be on the client PATH. Run MCP in the target Git
 repository so its origin identifies the project.

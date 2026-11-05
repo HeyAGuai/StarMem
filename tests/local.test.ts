@@ -32,8 +32,13 @@ test("private dashboard stores manual memories and locale without exposing secre
   writeSecrets({ model_key: modelSecret }, dir);
   const created = await request(app, "/api/local/memories", content);
   expect(created.status).toBe(201);
+  const createdId = (await created.json()).id;
+  const reviewed = await request(app, `/api/local/memories/${createdId}/review`, {
+    validity: "needs_review", evidence: "hypothesis", stage: "modified", note: "Fixture review",
+  }, {}, "PUT");
+  expect(reviewed.status).toBe(200);
   const listing = await app.request("http://127.0.0.1:37720/api/local/memories");
-  expect((await listing.json()).memories.length).toBe(1);
+  expect((await listing.json()).memories[0].review.evidence).toBe("hypothesis");
   const stateText = await (await app.request("http://127.0.0.1:37720/api/local/state")).text();
   expect(stateText.includes(modelSecret)).toBe(false);
   expect((await request(app, "/api/local/locale", { locale: "en-US" }, {}, "PATCH")).status).toBe(200);

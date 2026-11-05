@@ -139,7 +139,7 @@ hook 支持 `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Stop`。
 ./bin/starmem mcp
 ```
 
-`mcp` 以 stdio 提供只读 `project_search`、`project_brief`，
+`mcp` 以 stdio 提供只读 `project_search`、`project_brief`、`project_handoff`，
 按调用目录的 Git origin 查询本机及团队项目。
 
 调用方已有结构化摘要时，可通过 stdin 保存：
@@ -222,10 +222,16 @@ docker compose exec -T backup sh -s /backups/starmem-TIMESTAMP.dump < deploy/res
 | `POST /v1/team/memories/:id/retract` | 作者或项目管理员撤回 |
 | `GET /v1/team/retractions` | 当前设备的撤回同步 |
 | `POST /v1/team/brief`、`/v1/team/search` | 按仓库确定项目，只读查询 |
-| `/v1/mcp` | 官方SDK的Streamable HTTP只读MCP |
+| `POST /v1/team/handoff`、`/api/projects/:id/handoff` | 项目交接简报 |
+| `PUT /api/memories/:id/review`、`PUT /api/local/memories/:id/review` | 复核依据、执行阶段和有效性 |
+| `/v1/mcp` | 官方SDK的Streamable HTTP只读MCP，含 `project_search`、`project_brief`、`project_handoff` |
 
 `search/brief` 的输入为 `{"repo":"host/owner/repo","q":"..."}`，不能传入项目ID。
 错误采用稳定代码；HTTP文本按 `Accept-Language` 翻译。
+
+召回会按标题、相关文件、正文、当前分支和已验证标记排序，自动去重，并过滤已撤回或已被替代的记忆。
+看板和 MCP 还提供交接简报；成员可以标记记忆的依据、执行阶段、有效性和复核备注。
+本机设置会保留按日期、仓库、模型和用途汇总的模型 Token 用量，不保存请求正文。
 
 ## 验证
 

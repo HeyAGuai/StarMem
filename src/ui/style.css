@@ -350,3 +350,9 @@ td small { display: block; margin-top: 5px; color: #687585; max-width: 280px; ov
 }
 @media (max-width: 420px) { .auth-actions { flex-direction: column-reverse; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.review-form { margin-top: 24px; padding-top: 20px; border-top: 1px solid #e6e9ee; }
+.review-form h3 { margin: 0 0 14px; font-size: 14px; }
+.review-form label { display: grid; gap: 7px; margin-top: 12px; }
+.review-form button { margin-top: 14px; }
+.handoff-output { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 65vh; overflow: auto; margin: 0; font: inherit; line-height: 1.65; }
+.usage-history { margin-top: 18px; }

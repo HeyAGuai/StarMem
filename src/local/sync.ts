@@ -11,6 +11,7 @@ export function retryDelay(attempt: number) {
 
 export class TeamClient {
   private cache = new Map<string, { value: ProjectPolicy | null; expires: number }>();
+  private lastReconciledAt = 0;
   constructor(public url: string, private key: string, private request: typeof fetch = fetch) {}
   async call(path: string, body?: unknown, method?: string): Promise<any> {
     let response: Response;
@@ -37,7 +38,9 @@ export class TeamClient {
     return value;
   }
   async reconcile(store: LocalStore) {
+    if (this.lastReconciledAt > Date.now() - 300000) return;
     const { retractions } = await this.call("/v1/team/retractions");
+    this.lastReconciledAt = Date.now();
     for (const item of retractions) {
       const local = store.get(item.client_memory_id);
       if (local) store.update(local.id, { state: "retracted", reason: "retracted", approved: null, next_retry: null });
@@ -94,7 +97,7 @@ export class SyncEngine {
       let payload = memory.approved;
       if (!payload || payload.policy_version !== project.policy_version) {
         const { title, type, summary, facts, decisions, fixes, constraints, files } = memory;
-        const verdict = await classify({ title, type, summary, facts, decisions, fixes, constraints, files }, project, this.model);
+        const verdict = await classify({ title, type, summary, facts, decisions, fixes, constraints, files }, project, this.model, memory.repo);
         if (this.store.get(memory.id)?.state === "retracted") return;
         if (verdict.decision === "local") {
           this.store.update(memory.id, { state: "local_only", reason: verdict.reason, approved: null, next_retry: null });

@@ -124,8 +124,11 @@ function Login({ setup, tokenRequired, onLogin }: { setup: boolean; tokenRequire
         <button className="primary full" disabled={busy}>{busy ? <LoaderCircle size={17} className="spin" /> : <ArrowRight size={17} />}{t(setup ? step === 0 ? "continueSetup" : "setup" : "signIn")}</button></div>
     </form><a className="auth-help" href="#guide"><BookOpen size={16} />{t("guide")}</a></section><div className="login-foot"><ShieldCheck size={14} />{t("footerTeam")}</div></main>;
 }
-function Detail({ memory, close, retract, canRetract, retry }: { memory: Memory; close: () => void; retract: () => void; canRetract: boolean; retry?: () => void }) {
+function Detail({ memory, close, retract, canRetract, retry, canReview, saveReview }: { memory: Memory; close: () => void; retract: () => void; canRetract: boolean; retry?: () => void; canReview: boolean; saveReview: (review: Record<string, string | null>) => Promise<void> }) {
   const { t, locale } = useI18n();
+  const review = memory.review || { validity: "active", superseded_by: null, evidence: "unspecified", stage: "unknown", note: "" };
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   return <Modal title={t("details")} close={close}><article className="memory-detail"><div className="badges"><span className={`type type-${memory.type}`}>{t(memory.type)}</span><Status state={memory.state || "uploaded"} /></div>
     <h2>{memory.title}</h2><p className="summary">{memory.summary}</p>
     {["facts", "decisions", "fixes", "constraints", "files"].map(key => memory[key]?.length ? <section key={key}><h3>{t(key)}</h3>
@@ -133,9 +136,25 @@ function Detail({ memory, close, retract, canRetract, retry }: { memory: Memory;
     <dl className="detail-meta">{["repo", "branch", "commit", "agent", "author", "device"].map(key => memory[key] ? <div key={key}><dt>{t(key === "repo" ? "repository" : key)}</dt><dd>{memory[key]}</dd></div> : null)}
       <div><dt>{t("createdAt")}</dt><dd>{formatDate(memory.created_at, locale)}</dd></div>
       {memory.reason && <div><dt>{t("reason")}</dt><dd>{t(memory.reason)}</dd></div>}
+      <div><dt>{t("validity")}</dt><dd>{t(review.validity)}</dd></div><div><dt>{t("evidence")}</dt><dd>{t(review.evidence)}</dd></div>
+      <div><dt>{t("stage")}</dt><dd>{t(review.stage)}</dd></div>
       {memory.attempts > 0 && <div><dt>{t("attempts")}</dt><dd>{number(memory.attempts, locale)}</dd></div>}
       {memory.next_retry && <div><dt>{t("nextRetry")}</dt><dd>{formatDate(memory.next_retry, locale)}</dd></div>}
-    </dl></article>{(canRetract || retry) && <footer>{retry && <button className="secondary" onClick={retry}><RefreshCw size={16} />{t("retry")}</button>}{canRetract && <button className="danger" onClick={retract}><Trash2 size={16} />{t("retract")}</button>}</footer>}</Modal>;
+    </dl>{canReview && <form className="review-form" onSubmit={async e => {
+      e.preventDefault(); setBusy(true); setError("");
+      try {
+        const values = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+        await saveReview({ ...values, superseded_by: values.superseded_by || null });
+        close();
+      }
+      catch (e) { setError(code(e)); } finally { setBusy(false); }
+    }}><h3>{t("review")}</h3><div className="form-grid">
+      <label>{t("validity")}<select name="validity" defaultValue={review.validity}><option value="active">{t("active")}</option><option value="needs_review">{t("needs_review")}</option><option value="superseded">{t("superseded")}</option></select></label>
+      <label>{t("evidence")}<select name="evidence" defaultValue={review.evidence}>{["unspecified", "requirement", "proposal", "hypothesis", "verified"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label>
+      <label>{t("stage")}<select name="stage" defaultValue={review.stage}>{["unknown", "modified", "tested", "committed", "deployed"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label>
+    </div><label>{t("supersededBy")}<input name="superseded_by" defaultValue={review.superseded_by || ""} placeholder={t("memoryId")} /></label>
+    <label>{t("reviewNote")}<textarea name="note" defaultValue={review.note} maxLength={1000} rows={2} /></label>
+    {error && <div role="alert" className="error">{t(error)}</div>}<button className="secondary" disabled={busy}><Check size={16} />{t("saveReview")}</button></form>}</article>{(canRetract || retry) && <footer>{retry && <button className="secondary" onClick={retry}><RefreshCw size={16} />{t("retry")}</button>}{canRetract && <button className="danger" onClick={retract}><Trash2 size={16} />{t("retract")}</button>}</footer>}</Modal>;
 }
 function Status({ state }: { state: string }) {
   const { t } = useI18n();
@@ -185,6 +204,9 @@ function LocalSettings({ state, changed }: { state: any; changed: () => void }) 
           return <tr key={purpose}><td>{t(label)}</td>{["input_tokens", "cached_tokens", "uncached_tokens", "output_tokens"].map(key => <td key={key}>
             {usage ? usage[key] == null ? t("usageNotReturned") : number(usage[key], locale) : "-"}</td>)}<td>{usage ? formatDate(usage.recorded_at, locale) : t("noModelRequest")}</td></tr>;
         })}</tbody></table></div>
+      {!!state.model_usage_daily?.length && <div className="table-scroll usage-history"><table><thead><tr><th>{t("day")}</th><th>{t("repository")}</th><th>{t("model")}</th><th>{t("type")}</th><th>{t("requests")}</th><th>{t("inputTokens")}</th><th>{t("outputTokens")}</th></tr></thead>
+        <tbody>{state.model_usage_daily.map((row: any, i: number) => <tr key={`${row.day}-${row.repo}-${row.model}-${row.purpose}-${i}`}><td>{row.day}</td><td>{row.repo || "-"}</td><td>{row.model || "-"}</td><td>{t(row.purpose === "observation" ? "summaryGeneration" : "sharingDecision")}</td>
+          <td>{number(Number(row.requests), locale)}</td><td>{row.input_tokens == null ? t("usageNotReturned") : number(Number(row.input_tokens), locale)}</td><td>{row.output_tokens == null ? t("usageNotReturned") : number(Number(row.output_tokens), locale)}</td></tr>)}</tbody></table></div>}
     </section>{error && <div role="alert" className="error">{t(error)}</div>}<div className="settings-actions"><button className="primary" disabled={busy}><Check size={16} />{t("save")}</button>{saved && <span role="status" className="accent">{t("saved")}</span>}</div></form>;
 }
 
@@ -220,6 +242,7 @@ function App() {
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [selected, setSelected] = useState<Memory | null>(null);
   const [issuedKey, setIssuedKey] = useState("");
+  const [handoff, setHandoff] = useState("");
   const [mobileNav, setMobileNav] = useState(false);
   const isLocal = info?.mode === "local";
   const project = projects.find(p => p.id === projectId);
@@ -321,8 +344,23 @@ function App() {
   }, [info?.mode, user?.id, projectId, view, search, filter, offset, revision]);
   useEffect(() => {
     if (!isLocal) return;
-    const timer = setInterval(changed, 15000);
-    return () => clearInterval(timer);
+    let timer: number | undefined;
+    const stop = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const start = () => {
+      if (!document.hidden && timer === undefined) timer = window.setInterval(changed, 30000);
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) stop();
+      else { start(); changed(); }
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => { stop(); document.removeEventListener("visibilitychange", onVisibilityChange); };
   }, [isLocal]);
 
   async function switchLocale(value: Locale) {
@@ -371,6 +409,16 @@ function App() {
     setConfirmation({ title: t("confirmRetract"), body: t("confirmRetractBody"),
       action: () => mutate(isLocal ? `/api/local/memories/${memory.id}/retract` : `/api/memories/${memory.id}/retract`, {}) });
   }
+  async function openHandoff() {
+    try {
+      const result = await api(isLocal ? `/api/local/handoff?q=${encodeURIComponent(search)}` : `/api/projects/${projectId}/handoff`);
+      setHandoff(result.brief);
+    } catch (e) { setError(code(e)); }
+  }
+  async function saveReview(memory: Memory, review: Record<string, string | null>) {
+    await api(isLocal ? `/api/local/memories/${memory.id}/review` : `/api/memories/${memory.id}/review`, review, "PUT");
+    changed();
+  }
   const language = <label className="language"><Globe2 size={15} /><select aria-label={t("language")} value={locale} onChange={e => void switchLocale(e.target.value as Locale)}>
     <option value="zh-CN">简体中文</option><option value="en-US">English</option></select></label>;
   const title = isLocal ? view === "memories" ? t("privateMemories") : t(view) : t(view);
@@ -407,6 +455,7 @@ function App() {
         <div className="topbar-actions"><a className="topbar-help" href="#guide" title={t("guide")}><BookOpen size={16} /><span>{t("guide")}</span></a>{language}</div></header>
         <main className="content"><div className="page-heading"><div><h1>{title}</h1>{!isLocal && project?.description && <p className="page-description">{project.description}</p>}</div><div className="heading-actions">
           <IconButton title={t("refresh")} onClick={changed} disabled={loading}><RefreshCw size={17} className={loading ? "spin" : ""} /></IconButton>
+          {["memories", "queue"].includes(view) && (isLocal ? local?.context?.repo : projectId) && <button className="secondary" onClick={() => void openHandoff()}><FileText size={16} />{t("handoff")}</button>}
           {isLocal && view === "memories" && <button className="primary" onClick={addNote}><Plus size={16} />{t("addNote")}</button>}
           {isLocal && view === "queue" && <button className="primary" onClick={async () => { try { await api("/api/local/process", {}); changed(); } catch (e) { setError(code(e)); } }}><RefreshCw size={16} />{t("process")}</button>}
           {!isLocal && view === "projects" && user?.role === "admin" && <button className="primary" onClick={createProject}><Plus size={16} />{t("newProject")}</button>}
@@ -476,12 +525,14 @@ function App() {
     </div>}
     {dialog && <FormDialog dialog={dialog} close={() => setDialog(null)} />}
     {confirmation && <ConfirmDialog value={confirmation} close={() => setConfirmation(null)} changed={changed} />}
-    {selected && <Detail memory={selected} close={() => setSelected(null)} canRetract={isLocal ? selected.state === "uploaded" : projectAdmin || selected.user_id === user?.id} retract={() => askRetract(selected)}
+    {selected && <Detail memory={selected} close={() => setSelected(null)} canRetract={isLocal ? selected.state === "uploaded" : projectAdmin || selected.user_id === user?.id}
+      canReview={selected.state !== "retracted" && (!isLocal || selected.state !== "uploaded") && (isLocal || projectAdmin || selected.user_id === user?.id)} saveReview={review => saveReview(selected, review)} retract={() => askRetract(selected)}
       retry={isLocal && selected.state === "failed_retrying" ? async () => {
         try { await mutate(`/api/local/memories/${selected.id}/retry`, {}); setSelected(null); } catch (e) { setError(code(e)); }
       } : undefined} />}
     {issuedKey && <Modal title={t("keyIssued")} close={() => setIssuedKey("")}><div className="form-body"><p>{t("keyOnce")}</p><div className="key-output"><input type="password" value={issuedKey} readOnly aria-label={t("deviceKey")} />
       <IconButton title={t("copy")} onClick={async () => { try { await navigator.clipboard.writeText(issuedKey); setNotice("copied"); } catch { setError("error"); } }}><Copy size={18} /></IconButton></div></div><footer><button className="primary" onClick={() => setIssuedKey("")}>{t("close")}</button></footer></Modal>}
+    {handoff && <Modal title={t("handoff")} close={() => setHandoff("")}><div className="form-body"><pre className="handoff-output">{handoff}</pre></div></Modal>}
   </I18n.Provider>;
 }
 function ContextItem({ label, value }: { label: string; value: string }) {

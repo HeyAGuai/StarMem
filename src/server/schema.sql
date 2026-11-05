@@ -65,6 +65,11 @@ CREATE TABLE IF NOT EXISTS memories (
   UNIQUE (device_id,client_memory_id)
 );
 CREATE INDEX IF NOT EXISTS memories_project_date ON memories(project_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS memory_reviews (
+  memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+  content JSONB NOT NULL,
+  reviewer_id TEXT NOT NULL REFERENCES users(id)
+);
 CREATE TABLE IF NOT EXISTS retractions (
   memory_id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id),

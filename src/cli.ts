@@ -9,6 +9,7 @@ import { normalizeHook } from "./local/observer.ts";
 import { TeamClient } from "./local/sync.ts";
 import { memoryContentSchema } from "./shared/types.ts";
 import { startLocalMcp } from "./local/mcp.ts";
+import { triggerLocalProcess } from "./local/trigger.ts";
 import { AppError } from "./shared/errors.ts";
 import { z } from "zod";
 
@@ -26,7 +27,7 @@ async function main() {
     const { app, processQueue } = createLocalApp(store, dir, cwd);
     const port = z.coerce.number().int().min(1024).max(65535).parse(process.env.STARMEM_PORT || "37720");
     const server = Bun.serve({ hostname: "127.0.0.1", port, fetch: app.fetch, maxRequestBodySize: 1024 * 1024, idleTimeout: 60 });
-    const timer = setInterval(() => void processQueue(), 5000);
+    const timer = setInterval(() => void processQueue(), 30000);
     const stop = async () => { clearInterval(timer); await server.stop(); store.close(); process.exit(0); };
     process.on("SIGINT", stop);
     process.on("SIGTERM", stop);
@@ -89,6 +90,10 @@ async function main() {
     } else if (!raw.stop_hook_active) {
       store.capture(hook);
       console.log("{}");
+      if (hook.event === "Stop") {
+        const port = Number(process.env.STARMEM_PORT || 37720);
+        if (Number.isInteger(port) && port >= 1024 && port <= 65535) await triggerLocalProcess(port);
+      }
     } else console.log("{}");
     store.close();
     return;

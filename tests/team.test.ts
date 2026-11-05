@@ -203,6 +203,22 @@ describe("sharing, recall and physical retraction", () => {
     expect(Array.from(brief.brief).length).toBeLessThanOrEqual(2500);
     expect(brief.trust).toBe("reference_only");
   });
+  test("reviewed memories carry evidence and stale conclusions leave recall", async () => {
+    const id = (await (await upload({ summary: "Reviewable project conclusion" })).json()).results[0].id;
+    const review = await request(`/api/memories/${id}/review`, { cookie: memberCookie, method: "PUT",
+      body: { validity: "needs_review", evidence: "hypothesis", stage: "modified", note: "Needs a second check." } });
+    expect(review.status).toBe(200);
+    const listed = await (await request(`/api/projects/${projectId}/memories?q=Reviewable`, { cookie: memberCookie })).json();
+    expect(listed.memories.find((m: any) => m.id === id).review.evidence).toBe("hypothesis");
+    const hidden = await (await request("/v1/team/search", { key: memberKey, body: { repo: "github.com/team/app", q: "Reviewable" } })).json();
+    expect(hidden.total).toBe(0);
+  });
+  test("handoff brief keeps evidence labels and stays bounded", async () => {
+    const handoff = await (await request("/v1/team/handoff", { key: memberKey, body: { repo: "github.com/team/app" } })).json();
+    expect(handoff.brief).toContain("Project handoff");
+    expect(handoff.brief).toContain("Evidence:");
+    expect(Array.from(handoff.brief).length).toBeLessThanOrEqual(2500);
+  });
   test("author retraction deletes body, leaves content-free tombstone and prevents reupload", async () => {
     const client_memory_id = crypto.randomUUID();
     const created = await (await upload({ client_memory_id, summary: "Unique retractable marker" })).json();
@@ -236,7 +252,7 @@ describe("MCP and revocation", () => {
     const response = await request("/v1/mcp", { key: memberKey, headers, body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} } });
     expect(response.status).toBe(200);
     const body = await response.json();
-    expect(body.result.tools.map((t: any) => t.name).sort()).toEqual(["project_brief", "project_search"]);
+    expect(body.result.tools.map((t: any) => t.name).sort()).toEqual(["project_brief", "project_handoff", "project_search"]);
     expect(body.result.tools.every((t: any) => t.annotations.readOnlyHint)).toBe(true);
   });
   test("MCP tool calls enforce repository membership", async () => {

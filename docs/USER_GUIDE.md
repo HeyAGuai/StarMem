@@ -55,7 +55,7 @@ bun run start
 
 ## 4. Agent 与 MCP
 
-MCP 提供只读 `project_search`、`project_brief`，仅配置 MCP 不会自动采集会话。
+MCP 提供只读 `project_search`、`project_brief`、`project_handoff`，仅配置 MCP 不会自动采集会话。
 以下为通用 stdio 配置示例，请替换绝对路径，并按客户端支持的格式添加。
 Bun 必须在客户端 PATH 中，MCP 进程应在目标 Git 仓库目录运行。
 

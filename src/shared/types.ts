@@ -28,6 +28,22 @@ export const sharedMemorySchema = memoryContentSchema.extend({
 export type MemoryContent = z.infer<typeof memoryContentSchema>;
 export type SharedMemory = z.infer<typeof sharedMemorySchema>;
 export type QueueState = typeof queueStates[number];
+export const memoryReviewSchema = z.object({
+  validity: z.enum(["active", "needs_review", "superseded"]).default("active"),
+  superseded_by: z.uuid().nullable().default(null),
+  evidence: z.enum(["unspecified", "requirement", "proposal", "hypothesis", "verified"]).default("unspecified"),
+  stage: z.enum(["unknown", "modified", "tested", "committed", "deployed"]).default("unknown"),
+  note: z.string().max(1000).default(""),
+}).strict().refine(v => (v.validity === "superseded") === (v.superseded_by !== null), { message: "invalid_replacement" });
+export type MemoryReview = z.infer<typeof memoryReviewSchema> & { reviewed_at: number | null; verified_at: number | null };
+export const defaultReview: MemoryReview = { ...memoryReviewSchema.parse({}), reviewed_at: null, verified_at: null };
+export const recallContextSchema = z.object({
+  q: z.string().max(200).default(""),
+  files: z.array(z.string().max(300)).max(20).default([]),
+  branch: z.string().max(200).default(""),
+  type: z.enum(memoryTypes).optional(),
+});
+export type RecallContext = z.infer<typeof recallContextSchema>;
 export interface LocalMemory extends MemoryContent {
   id: string;
   repo: string;
@@ -43,6 +59,7 @@ export interface LocalMemory extends MemoryContent {
   next_retry: number | null;
   remote_id: string | null;
   approved: SharedMemory | null;
+  review: MemoryReview;
 }
 export interface ProjectPolicy {
   id: string;

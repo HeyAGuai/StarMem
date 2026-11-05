@@ -2,9 +2,11 @@ import { Database } from "bun:sqlite";
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { dataDir, ensureDataDir } from "./config.ts";
-import { memoryContentSchema, type LocalMemory, type MemoryContent, type QueueState } from "../shared/types.ts";
+import { defaultReview, memoryContentSchema, memoryReviewSchema, type LocalMemory, type MemoryContent, type QueueState, type RecallContext } from "../shared/types.ts";
+import { rankReferences } from "../shared/recall.ts";
+import { AppError } from "../shared/errors.ts";
 import { privacyReason, redactCapture, redactValue } from "../shared/privacy.ts";
-import type { ModelMessage } from "./model.ts";
+import type { ModelMessage, ModelUsage } from "./model.ts";
 
 export class LocalStore {
   db: Database;
@@ -26,6 +28,12 @@ export class LocalStore {
         event TEXT NOT NULL, content TEXT NOT NULL, blocked INTEGER NOT NULL, created_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS memory_reviews (memory_id TEXT PRIMARY KEY REFERENCES memories(id), content TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS model_usage (
+        recorded_at INTEGER NOT NULL, repo TEXT NOT NULL, model TEXT NOT NULL, purpose TEXT NOT NULL,
+        input_tokens INTEGER, cached_tokens INTEGER, uncached_tokens INTEGER, output_tokens INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS usage_date ON model_usage(recorded_at);
       CREATE TABLE IF NOT EXISTS observer_context (
         session_id TEXT PRIMARY KEY, scope TEXT NOT NULL, messages TEXT NOT NULL,
         blocked INTEGER NOT NULL, created_at INTEGER NOT NULL
@@ -58,6 +66,40 @@ export class LocalStore {
   due(now = Date.now()): LocalMemory[] {
     return (this.db.query(`SELECT * FROM memories WHERE state IN ('pending_classification','approved','failed_retrying')
       AND (next_retry IS NULL OR next_retry<=?) ORDER BY created_at LIMIT 30`).all(now) as Record<string, any>[]).map(r => this.decode(r));
+  }
+  recall(repo: string, context: RecallContext) {
+    const rows = this.db.query(`SELECT * FROM memories WHERE repo=? AND state!='retracted'`).all(repo) as Record<string, any>[];
+    return rankReferences(rows.map(row => ({ ...this.decode(row), source: "local" as const })), context);
+  }
+  review(id: string, input: unknown) {
+    const memory = this.get(id);
+    if (!memory || memory.state === "retracted") throw new AppError("not_found", 404);
+    if (memory.remote_id) throw new AppError("forbidden", 403);
+    const value = memoryReviewSchema.parse(input);
+    if (privacyReason(value)) throw new AppError("sensitive_content");
+    if (value.superseded_by) {
+      const replacement = this.get(value.superseded_by);
+      if (!replacement || replacement.id === id || replacement.repo !== memory.repo || replacement.state === "retracted"
+        || replacement.review.validity !== "active") throw new AppError("invalid_input");
+    }
+    const now = Date.now();
+    this.db.query("INSERT OR REPLACE INTO memory_reviews VALUES (?,?)")
+      .run(id, JSON.stringify({ ...value, reviewed_at: now, verified_at: value.evidence === "verified" ? now : null }));
+    return this.get(id)!.review;
+  }
+  recordUsage(usage: ModelUsage) {
+    this.db.query("INSERT INTO model_usage VALUES (?,?,?,?,?,?,?,?)").run(usage.recorded_at, usage.repo || "",
+      privacyReason(usage.model || "") ? "[REDACTED]" : usage.model || "", usage.purpose,
+      usage.input_tokens, usage.cached_tokens, usage.uncached_tokens, usage.output_tokens);
+    this.setMeta(`model_usage_${usage.purpose}`, JSON.stringify(usage));
+  }
+  usage() {
+    return this.db.query(`SELECT date(recorded_at/1000,'unixepoch') AS day,repo,model,purpose,count(*) AS requests,
+      sum(input_tokens) AS input_tokens,sum(cached_tokens) AS cached_tokens,
+      sum(uncached_tokens) AS uncached_tokens,sum(output_tokens) AS output_tokens,
+      count(input_tokens) AS input_reported,count(cached_tokens) AS cached_reported,
+      count(uncached_tokens) AS uncached_reported,count(output_tokens) AS output_reported
+      FROM model_usage GROUP BY day,repo,model,purpose ORDER BY day DESC,repo,model,purpose`).all();
   }
   update(id: string, values: Partial<Pick<LocalMemory, "state" | "reason" | "attempts" | "next_retry" | "remote_id" | "approved">>) {
     const allowed = ["state", "reason", "attempts", "next_retry", "remote_id", "approved"] as const;
@@ -105,9 +147,11 @@ export class LocalStore {
     this.db.query("INSERT OR REPLACE INTO metadata VALUES (?,?)").run(key, value);
   }
   private decode(row: Record<string, any>): LocalMemory {
+    const review = this.db.query("SELECT content FROM memory_reviews WHERE memory_id=?").get(row.id) as { content: string } | null;
     return { ...JSON.parse(row.content), id: row.id, repo: row.repo, cwd: row.cwd, branch: row.branch, commit: row.commit_sha,
       agent: row.agent, session_id: row.session_id, created_at: row.created_at, state: row.state, reason: row.reason,
-      attempts: row.attempts, next_retry: row.next_retry, remote_id: row.remote_id, approved: row.approved ? JSON.parse(row.approved) : null };
+      attempts: row.attempts, next_retry: row.next_retry, remote_id: row.remote_id, approved: row.approved ? JSON.parse(row.approved) : null,
+      review: review ? JSON.parse(review.content) : { ...defaultReview } };
   }
   close() { this.db.close(); }
 }

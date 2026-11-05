@@ -7,9 +7,11 @@ import { SyncEngine, TeamClient } from "./sync.ts";
 import { observeSession } from "./observer.ts";
 import { AppError, errorMessage } from "../shared/errors.ts";
 import { gitContext } from "../shared/repo.ts";
-import { memoryContentSchema } from "../shared/types.ts";
+import { memoryContentSchema, memoryReviewSchema } from "../shared/types.ts";
 import { mountUi, securityHeaders } from "../web.ts";
 import { createHash } from "node:crypto";
+import { recallLocal } from "./recall.ts";
+import { recallContextSchema } from "../shared/types.ts";
 
 export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
   const app = new Hono();
@@ -22,7 +24,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     if (runtime?.signature === signature) return runtime;
     const team = new TeamClient(config.team_url, secrets.device_key || "");
     const model = modelCaller(config, secrets.model_key || process.env.STARMEM_MODEL_KEY || "", fetch,
-      usage => store.setMeta(`model_usage_${usage.purpose}`, JSON.stringify(usage)));
+      usage => store.recordUsage(usage));
     const modelScope = createHash("sha256").update(JSON.stringify([config.model, secrets.model_key || process.env.STARMEM_MODEL_KEY || ""])).digest("hex");
     runtime = { signature, modelScope, config, team, model, engine: new SyncEngine(store, () => readConfig(dir), team, model) };
     return runtime;
@@ -32,7 +34,6 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     processing = true;
     try {
       const { modelScope, config, team, model, engine } = services();
-      store.db.exec("DELETE FROM observer_context WHERE created_at < (unixepoch()*1000 - 86400000)");
       const pendingLocale = store.meta("locale_sync_pending");
       if (config.connected_at && pendingLocale) {
         try {
@@ -87,6 +88,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     return c.json({ config, project, context: { repo: context.repo, branch: context.branch, commit: context.commit },
       stats: store.stats(), device_configured: !!secrets.device_key, model_configured: !!(secrets.model_key || process.env.STARMEM_MODEL_KEY) && !!config.model.model,
       model_usage: { observation: JSON.parse(store.meta("model_usage_observation") || "null"), classification: JSON.parse(store.meta("model_usage_classification") || "null") },
+      model_usage_daily: store.usage(),
       observer_error: store.meta("observer_error") || "", connection_error, last_processed_at: Number(store.meta("last_processed_at") || 0), processing });
   });
   app.get("/api/local/memories", c => {
@@ -95,6 +97,16 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     const offset = z.coerce.number().int().min(0).max(100000).parse(c.req.query("offset") || "0");
     const memories = store.list({ q, state, offset, queue: c.req.query("queue") === "1", limit: 50 }).map(({ approved, cwd, ...memory }) => memory);
     return c.json({ memories, more: memories.length === 50 });
+  });
+  app.get("/api/local/handoff", async c => {
+    const context = gitContext(cwd);
+    if (!context.repo) throw new AppError("no_project_context");
+    const { config } = services();
+    const secrets = readSecrets(dir);
+    const team = config.connected_at && secrets.device_key ? services().team : undefined;
+    return c.json(await recallLocal(store, context.repo, recallContextSchema.parse({
+      q: (c.req.query("q") || "").slice(0, 200), branch: context.branch,
+    }), "handoff", team));
   });
   app.post("/api/local/memories", async c => {
     const content = memoryContentSchema.parse(await c.req.json());
@@ -141,6 +153,11 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
   app.post("/api/local/memories/:id/retract", async c => {
     await services().engine.retract(z.uuid().parse(c.req.param("id")));
     return c.json({ ok: true });
+  });
+  app.put("/api/local/memories/:id/review", async c => {
+    const body = memoryReviewSchema.parse(await c.req.json());
+    const review = store.review(z.uuid().parse(c.req.param("id")), body);
+    return c.json({ review });
   });
   mountUi(app);
   return { app, processQueue };

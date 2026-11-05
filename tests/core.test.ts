@@ -10,6 +10,7 @@ import { classify } from "../src/local/model.ts";
 import { normalizeHook } from "../src/local/observer.ts";
 import { readConfig } from "../src/local/config.ts";
 import { parseAgentXml } from "../src/vendor/claude-mem/parser.ts";
+import { triggerLocalProcess } from "../src/local/trigger.ts";
 import type { MemoryContent, ProjectPolicy } from "../src/shared/types.ts";
 
 export const content: MemoryContent = { title: "Project isolation", type: "decision", summary: "Resolve repository membership on the server.", facts: ["Never trust client project identifiers."], decisions: [], fixes: [], constraints: [], files: ["src/auth.ts"] };
@@ -63,6 +64,28 @@ describe("privacy gates", () => {
 });
 
 describe("classification and durable retries", () => {
+  test("stop hook process trigger uses the local origin and ignores unavailable services", async () => {
+    let captured: { url: string; init: RequestInit } | undefined;
+    await triggerLocalProcess(37720, (async (url: any, init: RequestInit) => {
+      captured = { url, init };
+      return Response.json({ ok: true });
+    }) as unknown as typeof fetch);
+    expect(captured?.url).toBe("http://127.0.0.1:37720/api/local/process");
+    expect(captured?.init.method).toBe("POST");
+    expect(captured?.init.headers).toEqual({ Origin: "http://127.0.0.1:37720" });
+    await triggerLocalProcess(37720, (async () => { throw new Error("service_down"); }) as unknown as typeof fetch);
+  });
+  test("retraction reconciliation is throttled for five minutes", async () => {
+    const { store } = fixture();
+    let calls = 0;
+    const team = new TeamClient("http://localhost", "fixture-only", (async () => {
+      calls++;
+      return Response.json({ retractions: [] });
+    }) as unknown as typeof fetch);
+    await team.reconcile(store);
+    await team.reconcile(store);
+    expect(calls).toBe(1);
+  });
   test("validates model share and local decisions", async () => {
     expect((await classify(content, policy, async () => JSON.stringify({ decision: "share", reason: "project_knowledge", memory: content }))).decision).toBe("share");
     expect((await classify(content, policy, async () => JSON.stringify({ decision: "local", reason: "private" }))).decision).toBe("local");
