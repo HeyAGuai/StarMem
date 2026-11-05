@@ -1,0 +1,20 @@
+{
+  "name": "starmem-local",
+  "interface": {
+    "displayName": "StarMem Local"
+  },
+  "plugins": [
+    {
+      "name": "starmem",
+      "source": {
+        "source": "local",
+        "path": "."
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
