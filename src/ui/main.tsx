@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Check, ChevronDown, Copy, Eye, EyeOff, FileText, FolderGit2, GitBranch, Globe2, KeyRound, Laptop, ListFilter, LoaderCircle, LockKeyhole, LogOut, Menu, Plus, RefreshCw, Search, Settings2, ShieldCheck, Trash2, Upload, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Bug, Check, ChevronDown, Copy, Eye, EyeOff, FileText, FolderGit2, GitBranch, Globe2, KeyRound, Laptop, Lightbulb, ListFilter, LoaderCircle, LockKeyhole, LogOut, Menu, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, Trash2, Upload, Users, X } from "lucide-react";
 import { zh, en, type TextKey } from "./i18n.ts";
 import { Guide } from "./guide.tsx";
 import { memoryTypes, type LocalConfig } from "../shared/types.ts";
@@ -97,7 +97,7 @@ function Login({ setup, tokenRequired, onLogin }: { setup: boolean; tokenRequire
     setValues(current => ({ ...current, [name]: e.target.value })); setError("");
   } });
   return <main className="login-page"><header className="auth-brand"><Brand /></header><section className="login-form">
-    <div className="auth-icon"><LockKeyhole size={21} /></div><h1>{t(setup ? "setupTitle" : "loginTitle")}</h1>
+    <img className="auth-symbol" src="/assets/brand.png" alt="" /><h1>{t(setup ? "setupTitle" : "loginTitle")}</h1>
     <p className="auth-description">{t(setup ? "setupIntro" : "loginIntro")}</p>
     {setup && <ol className="setup-steps" aria-label={t("setupProgress")}>{["adminDetails", "teamDetails"].map((key, i) =>
       <li key={key} aria-current={step === i ? "step" : undefined} className={i <= step ? "step-active" : ""}><span>{i < step ? <Check size={13} /> : i + 1}</span>{t(key)}</li>)}</ol>}
@@ -143,10 +143,14 @@ function Status({ state }: { state: string }) {
 }
 function MemoryRows({ memories, open }: { memories: Memory[]; open: (m: Memory) => void }) {
   const { t, locale } = useI18n();
-  return <div className="memory-list">{memories.map(memory => <button className="memory-row" key={memory.id} onClick={() => open(memory)}>
-    <div className={`memory-icon icon-${memory.type}`}><FileText size={19} /></div><div className="memory-main"><div className="memory-heading"><span className={`type type-${memory.type}`}>{t(memory.type)}</span><h3>{memory.title}</h3></div>
-      <p>{memory.summary}</p><div className="memory-meta"><span>{memory.author || memory.agent}</span>{memory.repo && <span className="repo-inline"><FolderGit2 size={12} />{memory.repo}</span>}<time>{formatDate(memory.created_at, locale)}</time></div></div>
-    <div className="memory-end"><Status state={memory.state || "uploaded"} /><ArrowUpRight size={16} /></div></button>)}</div>;
+  return <div className="memory-list">{memories.map(memory => {
+    const Icon = memory.type === "bugfix" ? Bug : memory.type === "decision" ? GitBranch : memory.type === "feature" ? Sparkles : memory.type === "discovery" ? Lightbulb : FileText;
+    const author = memory.author || memory.agent;
+    return <button className="memory-row" key={memory.id} onClick={() => open(memory)}>
+      <div className={`memory-icon icon-${memory.type}`}><Icon size={19} /></div><div className="memory-main"><div className="memory-heading"><h3>{memory.title}</h3><span className={`type type-${memory.type}`}>{t(memory.type)}</span></div>
+        <p>{memory.summary}</p><div className="memory-meta">{author && <span className="memory-author"><span className="author-mark">{author.slice(0, 1).toUpperCase()}</span>{author}</span>}{memory.repo && <span className="repo-inline"><GitBranch size={12} />{memory.repo}</span>}<time>{formatDate(memory.created_at, locale)}</time></div></div>
+      <div className="memory-end"><Status state={memory.state || "uploaded"} /><ArrowUpRight size={16} /></div></button>;
+  })}</div>;
 }
 
 function LocalSettings({ state, changed }: { state: any; changed: () => void }) {
@@ -382,8 +386,10 @@ function App() {
       <aside className={`sidebar ${mobileNav ? "mobile-open" : ""}`}><Brand /><div className="workspace-label">{t(isLocal ? "localWorkspace" : "teamWorkspace")}</div>
         {!isLocal && <div className="project-picker"><FolderGit2 size={15} /><select aria-label={t("project")} value={projectId} onChange={e => selectProject(e.target.value)}>
           {!projects.length && <option value="">{t("noProject")}</option>}{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><ChevronDown size={13} /></div>}
-        <nav aria-label={t("overview")}>{nav.map(({ key, icon: Icon, label }) => <button key={key} className={view === key ? "nav-active" : ""} onClick={() => navigate(key)} aria-current={view === key ? "page" : undefined}>
-          <Icon size={18} /><span>{t(label)}</span>{key === "queue" && stats.failed_retrying > 0 && <span className="nav-count">{number(stats.failed_retrying, locale)}</span>}</button>)}</nav>
+        <nav aria-label={t("overview")}>{nav.map(({ key, icon: Icon, label }) => <div className="nav-item" key={key}>
+          {!isLocal && key === "repositories" && <div className="nav-group">{t("manage")}</div>}
+          <button className={view === key ? "nav-active" : ""} onClick={() => navigate(key)} aria-current={view === key ? "page" : undefined}>
+          <Icon size={17} /><span>{t(label)}</span>{key === "queue" && stats.failed_retrying > 0 && <span className="nav-count">{number(stats.failed_retrying, locale)}</span>}</button></div>)}</nav>
         <div className="sidebar-bottom"><a className="sidebar-help" href="#guide"><BookOpen size={17} />{t("guide")}<ArrowUpRight size={14} /></a><div className="sidebar-status"><span className="live-dot" />{t(isLocal ? "footerLocal" : "footerTeam")}</div>
           {!isLocal && <div className="user-line"><span className="avatar">{user?.name.slice(0, 1)}</span><div><strong>{user?.name}</strong><small>{t(user?.role || "member")}</small></div>
             <IconButton title={t("signOut")} onClick={async () => { await api("/api/auth/logout", {}); setUser(null); }}><LogOut size={16} /></IconButton></div>}</div>
@@ -392,7 +398,7 @@ function App() {
       <div className="app-main"><header className="topbar"><div className="topbar-left"><span className="mobile-menu"><IconButton title={t("overview")} onClick={() => setMobileNav(!mobileNav)}><Menu size={20} /></IconButton></span>
         <span>{t(isLocal ? "localWorkspace" : "teamWorkspace")}</span><span className="breadcrumb-slash">/</span><strong>{isLocal ? local?.context?.repo?.split("/").slice(-1)[0] || t("privateMemories") : project?.name || t("projects")}</strong></div>
         <div className="topbar-actions"><a className="topbar-help" href="#guide" title={t("guide")}><BookOpen size={16} /><span>{t("guide")}</span></a>{language}</div></header>
-        <main className="content"><div className="page-heading"><div><div className="eyebrow">{t(isLocal ? "localWorkspace" : "teamWorkspace")}</div><h1>{title}</h1></div><div className="heading-actions">
+        <main className="content"><div className="page-heading"><div><h1>{title}</h1>{!isLocal && project?.description && <p className="page-description">{project.description}</p>}</div><div className="heading-actions">
           <IconButton title={t("refresh")} onClick={changed} disabled={loading}><RefreshCw size={17} className={loading ? "spin" : ""} /></IconButton>
           {isLocal && view === "memories" && <button className="primary" onClick={addNote}><Plus size={16} />{t("addNote")}</button>}
           {isLocal && view === "queue" && <button className="primary" onClick={async () => { try { await api("/api/local/process", {}); changed(); } catch (e) { setError(code(e)); } }}><RefreshCw size={16} />{t("process")}</button>}
@@ -417,28 +423,26 @@ function App() {
           <div className="stats-band">{(isLocal ? [
             ["totalMemories", localTotal, FileText], ["sharedMemories", stats.uploaded || 0, Upload],
             ["pending", (stats.pending_classification || 0) + (stats.approved || 0), ListFilter], ["localOnly", stats.local_only || 0, LockKeyhole],
-          ] : [["sharedMemories", project?.memory_count || 0, FileText], ["repoCount", project?.repo_count || 0, GitBranch], ["memberCount", project?.member_count || 0, Users], ["policyVersion", project?.policy_version || 1, ShieldCheck]]).map(([label, value, Icon]: any) => <div className="stat" key={label}><div><span>{t(label)}</span><Icon size={16} /></div><strong>{number(value, locale)}</strong></div>)}</div>
-          <div className="memory-layout"><section className="records-section">
-            <div className="records-toolbar"><form className="search" onSubmit={e => { e.preventDefault(); setSearch(q); setOffset(0); }}><Search size={17} />
+          ] : [["sharedMemories", project?.memory_count || 0, FileText], ["repoCount", project?.repo_count || 0, GitBranch], ["memberCount", project?.member_count || 0, Users]]).map(([label, value, Icon]: any) => <div className="stat" key={label}><Icon size={16} /><span>{t(label)}</span><strong>{number(value, locale)}</strong></div>)}</div>
+          <div className={`memory-layout ${isLocal ? "" : "team-memory-layout"}`}><section className="records-section">
+            <div className="records-toolbar"><div className="list-heading"><FileText size={16} /><h2>{t(view === "queue" ? "pendingMemories" : "allMemories")}</h2><span>{number(isLocal ? visibleMemories.length : total, locale)}</span></div><form className="search" onSubmit={e => { e.preventDefault(); setSearch(q); setOffset(0); }}><Search size={16} />
               <input aria-label={t("search")} placeholder={t("searchPlaceholder")} value={q} onChange={e => setQ(e.target.value)} /><button title={t("searchAction")} aria-label={t("searchAction")}><ArrowRight size={16} /></button></form>
               {isLocal && <select aria-label={t("status")} value={filter} onChange={e => { setFilter(e.target.value); setOffset(0); }}><option value="">{t("all")}</option>
                 {(view === "queue" ? ["pending_classification", "approved", "failed_retrying"] : ["uploaded", "local_only", "pending_classification", "approved", "failed_retrying", "retracted"]).map(s => <option key={s} value={s}>{t(s)}</option>)}</select>}
-              {!isLocal && <span className="record-count">{t("count", { count: number(total, locale) })}</span>}</div>
+              </div>
             {loading && !visibleMemories.length ? <div className="loading"><LoaderCircle className="spin" size={20} />{t("loading")}</div> : visibleMemories.length ?
               <MemoryRows memories={visibleMemories} open={setSelected} /> : <Empty title={t(view === "queue" ? "noQueue" : "noMemories")} detail={t(view === "queue" ? "noQueueDetail" : "noMemoriesDetail")}>
                 <a className="secondary" href="#guide"><BookOpen size={16} />{t("readGuide")}</a></Empty>}
             {(offset > 0 || more) && <div className="pagination"><button className="secondary" disabled={offset === 0} onClick={() => setOffset(n => Math.max(0, n - 50))}><ArrowLeft size={15} />{t("previous")}</button>
               <button className="secondary" disabled={!more} onClick={() => setOffset(n => n + 50)}>{t("next")}<ArrowRight size={15} /></button></div>}
-          </section><aside className="context-panel"><div className="context-title"><ShieldCheck size={17} /><h2>{t(isLocal ? "localStatus" : "scope")}</h2></div>
-            {isLocal ? <><ContextItem label={t("repository")} value={local?.context?.repo || t("noRepoContext")} /><ContextItem label={t("branch")} value={local?.context?.branch || "-"} />
+          </section>{isLocal && <aside className="context-panel"><div className="context-title"><ShieldCheck size={17} /><h2>{t("localStatus")}</h2></div>
+            <ContextItem label={t("repository")} value={local?.context?.repo || t("noRepoContext")} /><ContextItem label={t("branch")} value={local?.context?.branch || "-"} />
               <ContextItem label={t("project")} value={local?.project?.name || t("unregisteredRepo")} /><div className="context-row"><span>{t("teamConnection")}</span><Status state={local?.device_configured ? "connected" : "disconnected"} /></div>
               <div className="context-row"><span>{t("model")}</span><Status state={local?.model_configured ? "configured" : "unconfigured"} /></div>
               {local?.observer_error && <div className="context-warning">{t(local.observer_error)}</div>}{local?.connection_error && <div className="context-warning">{t(local.connection_error)}</div>}
               <ContextItem label={t("lastProcessed")} value={formatDate(local?.last_processed_at, locale)} />
-              <button className="text-button" onClick={() => navigate("settings")}>{t("settings")}<ArrowRight size={15} /></button></>
-              : <><ContextItem label={t("project")} value={project?.name || t("noProject")} /><ContextItem label={t("description")} value={project?.description || "-"} />
-                <ContextItem label={t("role")} value={t(project?.member_role || "member")} /><div className="context-links">{["repositories", "members", "devices"].map(v => <button key={v} onClick={() => navigate(v)}>{t(v)}<ArrowRight size={14} /></button>)}</div></>}
-          </aside></div>
+              <button className="text-button" onClick={() => navigate("settings")}>{t("settings")}<ArrowRight size={15} /></button>
+          </aside>}</div>
         </>}
         {!isLocal && view === "projects" && (projects.length ? <div className="table-scroll"><table><thead><tr><th>{t("project")}</th><th>{t("sharedMemories")}</th><th>{t("repoCount")}</th><th>{t("memberCount")}</th><th>{t("role")}</th><th /></tr></thead>
           <tbody>{projects.map(p => <tr key={p.id}><td><strong>{p.name}</strong><small>{p.description}</small></td><td>{number(p.memory_count, locale)}</td><td>{number(p.repo_count, locale)}</td><td>{number(p.member_count, locale)}</td><td>{t(p.member_role)}</td>

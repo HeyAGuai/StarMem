@@ -1,5 +1,6 @@
 export const zh = {
   product: "星记 StarMem", teamWorkspace: "团队工作空间", localWorkspace: "本机工作空间",
+  manage: "管理", allMemories: "全部记忆", pendingMemories: "待处理记忆",
   memories: "项目记忆", privateMemories: "本机私有", projects: "项目", repositories: "仓库", members: "成员", devices: "设备密钥",
   queue: "上传队列", settings: "设置", audit: "审计记录", overview: "概览", account: "账号",
   all: "全部", shared: "已共享", pending: "待判定", localOnly: "本机私有", retracted: "已撤回", retrying: "等待重试",
@@ -72,6 +73,7 @@ export const zh = {
 export type TextKey = keyof typeof zh;
 export const en: Record<TextKey, string> = {
   product: "StarMem", teamWorkspace: "Team workspace", localWorkspace: "Local workspace",
+  manage: "Management", allMemories: "All memories", pendingMemories: "Pending memories",
   memories: "Project memories", privateMemories: "Private memories", projects: "Projects", repositories: "Repositories", members: "Members", devices: "Device keys",
   queue: "Upload queue", settings: "Settings", audit: "Audit log", overview: "Overview", account: "Account",
   all: "All", shared: "Shared", pending: "Pending", localOnly: "Local only", retracted: "Retracted", retrying: "Retrying",
