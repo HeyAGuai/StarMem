@@ -71,7 +71,13 @@ export interface ProjectPolicy {
   policy_prompt: string;
   repos: string[];
 }
+export interface RepositoryPolicy {
+  repo: string;
+  proxy_url: string;
+  proxy_configured: boolean;
+}
 export interface ModelConfig {
+  source: "auto" | "api";
   base_url: string;
   model: string;
   api: "chat" | "responses";
@@ -79,7 +85,6 @@ export interface ModelConfig {
 }
 export interface LocalConfig {
   team_url: string;
-  proxy_url: string;
   model: ModelConfig;
   locale: "zh-CN" | "en-US";
   connected_at: number | null;

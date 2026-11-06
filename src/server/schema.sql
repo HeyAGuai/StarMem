@@ -46,8 +46,12 @@ CREATE TABLE IF NOT EXISTS project_members (
 );
 CREATE TABLE IF NOT EXISTS repositories (
   repo TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL REFERENCES projects(id)
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  proxy_url TEXT NOT NULL DEFAULT '',
+  proxy_credentials TEXT NOT NULL DEFAULT ''
 );
+ALTER TABLE repositories ADD COLUMN IF NOT EXISTS proxy_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE repositories ADD COLUMN IF NOT EXISTS proxy_credentials TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS memories (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id),

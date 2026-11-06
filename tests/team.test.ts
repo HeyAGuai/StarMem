@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createTeamApp } from "../src/server/app.ts";
 import { embeddedDatabase, migrate, type Sql } from "../src/server/db.ts";
 import { opaqueToken } from "../src/server/auth.ts";
+import { repositoryRequest } from "../src/server/proxy.ts";
 import type { Hono } from "hono";
 
 let db: Sql;
@@ -280,6 +281,86 @@ describe("sharing, recall and physical retraction", () => {
     }
     expect((await request(`/api/memories/${id}/retract`, { cookie: adminCookie, body: {} })).status).toBe(200);
     expect((await db.query("SELECT reason FROM retractions WHERE memory_id=$1", [id]))[0].reason).toBe("admin_deleted");
+  });
+});
+
+describe("repository-scoped cloud proxies", () => {
+  test("requires a cloud encryption key before saving proxy credentials", async () => {
+    const previousKey = process.env.STARMEM_PROXY_ENCRYPTION_KEY;
+    delete process.env.STARMEM_PROXY_ENCRYPTION_KEY;
+    try {
+      const response = await request(`/api/projects/${projectId}/repos`, {
+        cookie: adminCookie,
+        body: { repo: "github.com/team/credential-key-check", proxy_url: "http://proxy.example:7890", proxy_username: "fixture", proxy_password: "fixture-secret" },
+      });
+      expect(response.status).toBe(400);
+      expect((await response.json()).error.code).toBe("proxy_encryption_not_configured");
+      expect(await db.query("SELECT repo FROM repositories WHERE repo=$1", ["github.com/team/credential-key-check"])).toHaveLength(0);
+    } finally {
+      if (previousKey !== undefined) process.env.STARMEM_PROXY_ENCRYPTION_KEY = previousKey;
+    }
+  });
+
+  test("stores encrypted credentials per repository, never returns them, and clears explicitly", async () => {
+    const previousKey = process.env.STARMEM_PROXY_ENCRYPTION_KEY;
+    process.env.STARMEM_PROXY_ENCRYPTION_KEY = crypto.randomUUID();
+    const passwordA = `proxy-a-${crypto.randomUUID()}`;
+    const passwordB = `proxy-b-${crypto.randomUUID()}`;
+    try {
+      for (const [repo, proxyUrl, username, password] of [
+        ["github.com/team/app", "http://proxy-a.example:7890", "user-a", passwordA],
+        ["github.com/team/service", "http://proxy-b.example:7890", "user-b", passwordB],
+      ]) {
+        const response = await request(`/api/projects/${projectId}/repos/proxy`, {
+          cookie: adminCookie, method: "PUT",
+          body: { repo, proxy_url: proxyUrl, proxy_username: username, proxy_password: password },
+        });
+        expect(response.status).toBe(200);
+      }
+
+      const rows = await db.query<{ repo: string; proxy_url: string; proxy_credentials: string }>(
+        "SELECT repo,proxy_url,proxy_credentials FROM repositories WHERE project_id=$1 ORDER BY repo", [projectId]);
+      const appProxy = rows.find(row => row.repo === "github.com/team/app")!;
+      const serviceProxy = rows.find(row => row.repo === "github.com/team/service")!;
+      expect(appProxy.proxy_credentials).not.toContain(passwordA);
+      expect(serviceProxy.proxy_credentials).not.toContain(passwordB);
+      expect(appProxy.proxy_credentials).not.toBe(serviceProxy.proxy_credentials);
+
+      const integrationResponse = await request(`/api/projects/${projectId}/integrations`, { cookie: memberCookie });
+      const integrationText = await integrationResponse.text();
+      expect(integrationText).not.toContain(passwordA);
+      expect(integrationText).not.toContain(passwordB);
+      expect(integrationText).toContain("proxy-a.example");
+      expect(integrationText).toContain("proxy-b.example");
+
+      const proxiedRequests: string[] = [];
+      for (const [row, password] of [[appProxy, passwordA], [serviceProxy, passwordB]] as const) {
+        const proxiedFetch = repositoryRequest(row, (async (_url: any, init: any) => {
+          proxiedRequests.push(init.proxy);
+          return Response.json({ ok: true });
+        }) as any);
+        await proxiedFetch("https://api.github.com/test");
+        expect(proxiedRequests.at(-1)).toContain(password);
+      }
+
+      const clear = await request(`/api/projects/${projectId}/repos/proxy`, {
+        cookie: adminCookie, method: "PUT",
+        body: { repo: "github.com/team/app", proxy_url: "", clear_proxy_credentials: true },
+      });
+      expect(clear.status).toBe(200);
+      const [cleared] = await db.query<{ proxy_url: string; proxy_credentials: string }>(
+        "SELECT proxy_url,proxy_credentials FROM repositories WHERE repo=$1", ["github.com/team/app"]);
+      expect(cleared).toEqual({ proxy_url: "", proxy_credentials: "" });
+
+      const invalidCheckbox = await request(`/api/projects/${projectId}/repos/proxy`, {
+        cookie: adminCookie, method: "PUT",
+        body: { repo: "github.com/team/service", proxy_url: "http://proxy-b.example:7890", clear_proxy_credentials: "on" },
+      });
+      expect(invalidCheckbox.status).toBe(400);
+    } finally {
+      if (previousKey === undefined) delete process.env.STARMEM_PROXY_ENCRYPTION_KEY;
+      else process.env.STARMEM_PROXY_ENCRYPTION_KEY = previousKey;
+    }
   });
 });
 

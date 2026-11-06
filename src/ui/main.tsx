@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Bug, Check, ChevronDown, Copy, Eye, EyeOff, FileText, FolderGit2, GitBranch, Globe2, KeyRound, Laptop, Lightbulb, ListFilter, LoaderCircle, LockKeyhole, LogOut, Menu, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, Trash2, Upload, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Bug, Check, ChevronDown, Copy, Eye, EyeOff, FileText, FolderGit2, GitBranch, Globe2, KeyRound, Laptop, Lightbulb, ListFilter, LoaderCircle, LockKeyhole, LogOut, Menu, Pencil, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, Trash2, Upload, Users, X } from "lucide-react";
 import { zh, en, type TextKey } from "./i18n.ts";
 import { Guide } from "./guide.tsx";
 import { memoryTypes, type LocalConfig } from "../shared/types.ts";
@@ -32,8 +32,8 @@ const number = (value: number, locale: string) => new Intl.NumberFormat(locale).
 type Memory = Record<string, any>;
 type Project = { id: string; name: string; description: string; member_role: string; policy_prompt: string; policy_version: number; memory_count: number; repo_count: number; member_count: number };
 type User = { id: string; name: string; role: string; locale: Locale };
-type Field = { name: string; label: string; type?: string; value?: string; required?: boolean; placeholder?: string; options?: { value: string; label: string }[] };
-type Dialog = { title: string; fields: Field[]; submit: (data: Record<string, string>) => Promise<void> };
+type Field = { name: string; label: string; type?: string; value?: string; required?: boolean; minLength?: number; maxLength?: number; placeholder?: string; hint?: string; options?: { value: string; label: string }[] };
+type Dialog = { title: string; fields: Field[]; submit: (data: Record<string, string | boolean>) => Promise<void> };
 type Confirmation = { title: string; body?: string; action: () => Promise<void> };
 
 function IconButton({ title, onClick, children, disabled = false }: { title: string; onClick: () => void; children: ReactNode; disabled?: boolean }) {
@@ -68,14 +68,20 @@ function FormDialog({ dialog, close }: { dialog: Dialog; close: () => void }) {
   const [busy, setBusy] = useState(false);
   return <Modal title={dialog.title} close={() => !busy && close()}><form onSubmit={async e => {
     e.preventDefault(); setBusy(true); setError("");
-    const values = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const form = e.currentTarget;
+    const values = Object.fromEntries(new FormData(form)) as Record<string, string | boolean>;
+    for (const field of dialog.fields.filter(field => field.type === "checkbox")) {
+      values[field.name] = (form.elements.namedItem(field.name) as HTMLInputElement).checked;
+    }
     try { await dialog.submit(values); close(); } catch (e) { setError(code(e)); } finally { setBusy(false); }
-  }}><div className="form-body">{dialog.fields.map(field => <label key={field.name}>{field.label}
+  }}><div className="form-body">{dialog.fields.map(field => field.type === "checkbox"
+    ? <label className="checkbox-field" key={field.name}><input name={field.name} type="checkbox" />{field.label}{field.hint && <small>{field.hint}</small>}</label>
+    : <label key={field.name}>{field.label}
     {field.options ? <select name={field.name} defaultValue={field.value} required={field.required}>{field.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
       : field.type === "textarea" ? <textarea name={field.name} defaultValue={field.value} placeholder={field.placeholder} required={field.required} rows={4} />
       : <input name={field.name} type={field.type || "text"} defaultValue={field.value} placeholder={field.placeholder} required={field.required}
-        minLength={field.type === "password" ? 12 : undefined} maxLength={field.type === "password" ? 128 : 500} autoComplete={field.type === "password" ? "new-password" : "off"} />}
-  </label>)}{error && <div role="alert" className="error">{t(error)}</div>}</div><footer><button type="button" className="secondary" onClick={close} disabled={busy}>{t("cancel")}</button>
+        minLength={field.minLength} maxLength={field.maxLength || 500} autoComplete={field.type === "password" ? "new-password" : "off"} />}
+      {field.hint && <small className="field-hint">{field.hint}</small>}</label>)}{error && <div role="alert" className="error">{t(error)}</div>}</div><footer><button type="button" className="secondary" onClick={close} disabled={busy}>{t("cancel")}</button>
     <button className="primary" disabled={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}{t("save")}</button></footer></form></Modal>;
 }
 function ConfirmDialog({ value, close, changed }: { value: Confirmation; close: () => void; changed: () => void }) {
@@ -180,15 +186,19 @@ function LocalSettings({ state, changed }: { state: any; changed: () => void }) 
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const config = state?.config as LocalConfig | undefined;
+  const [modelSource, setModelSource] = useState(config?.model.source || "auto");
   if (!config) return null;
   return <form className="settings-form" onSubmit={async e => {
     e.preventDefault(); setBusy(true); setError(""); setSaved(false);
     const form = e.currentTarget;
     const d = Object.fromEntries(new FormData(form)) as Record<string, string>;
     try {
-      await api("/api/local/config", { config: { team_url: d.team_url, proxy_url: d.proxy_url, locale, model: { base_url: d.base_url, model: d.model, api: d.api, reasoning: d.reasoning } },
+      await api("/api/local/config", { config: { team_url: d.team_url, locale, model: {
+        source: d.model_source, base_url: d.base_url || config.model.base_url, model: d.model || config.model.model,
+        api: d.api || config.model.api, reasoning: d.reasoning || config.model.reasoning,
+      } },
         ...(d.device_key ? { device_key: d.device_key } : {}), ...(d.model_key ? { model_key: d.model_key } : {}),
-        ...(d.proxy_username ? { proxy_username: d.proxy_username } : {}), ...(d.proxy_password ? { proxy_password: d.proxy_password } : {}) }, "PUT");
+      }, "PUT");
       (form.elements.namedItem("device_key") as HTMLInputElement).value = "";
       (form.elements.namedItem("model_key") as HTMLInputElement).value = "";
       changed(); setSaved(true);
@@ -196,15 +206,14 @@ function LocalSettings({ state, changed }: { state: any; changed: () => void }) 
   }}><section className="settings-section"><h2><Users size={18} />{t("teamConnection")}</h2><Status state={state.device_configured ? "connected" : "disconnected"} />
     <label>{t("teamUrl")}<input name="team_url" type="url" required defaultValue={config.team_url} /></label>
     <label>{t("deviceKey")}<input name="device_key" type="password" autoComplete="off" placeholder={t("keepKey")} /></label></section>
-    <section className="settings-section"><h2><Globe2 size={18} />{t("proxy")}</h2><Status state={state.proxy_configured ? "configured" : "unconfigured"} />
-      <label>{t("proxyUrl")}<input name="proxy_url" type="url" defaultValue={config.proxy_url} placeholder="http://127.0.0.1:7890" /></label>
-      <div className="form-grid"><label>{t("proxyUsername")}<input name="proxy_username" autoComplete="off" placeholder={t("keepProxyCredential")} /></label>
-        <label>{t("proxyPassword")}<input name="proxy_password" type="password" autoComplete="off" placeholder={t("keepProxyCredential")} /></label></div>
-    </section>
     <section className="settings-section"><h2><Laptop size={18} />{t("model")}</h2><Status state={state.model_configured ? "configured" : "unconfigured"} />
-      <label>{t("modelBaseUrl")}<input name="base_url" type="url" required defaultValue={config.model.base_url} /></label>
-      <div className="form-grid"><label>{t("modelName")}<input name="model" defaultValue={config.model.model} /></label><label>{t("modelApi")}<select name="api" defaultValue={config.model.api}><option value="chat">{t("chat")}</option><option value="responses">{t("responses")}</option></select></label></div>
-      <div className="form-grid"><label>{t("modelKey")}<input name="model_key" type="password" autoComplete="off" placeholder={t("keepKey")} /></label><label>{t("reasoning")}<select name="reasoning" defaultValue={config.model.reasoning}>{["none", "low", "medium", "high"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label></div>
+      <label>{t("modelSource")}<select name="model_source" value={modelSource} onChange={e => setModelSource(e.target.value as "auto" | "api")}><option value="auto">{t("autoModel")}</option><option value="api">{t("apiModel")}</option></select></label>
+      <p className="field-hint">{t("modelSourceHint")}</p>
+      {modelSource === "auto" ? <p className="field-hint">{t("autoModelDetails")}</p> : <>
+        <label>{t("modelBaseUrl")}<input name="base_url" type="url" required defaultValue={config.model.base_url} /></label>
+        <div className="form-grid"><label>{t("modelName")}<input name="model" required defaultValue={config.model.model} /></label><label>{t("modelApi")}<select name="api" defaultValue={config.model.api}><option value="chat">{t("chat")}</option><option value="responses">{t("responses")}</option></select></label></div>
+        <div className="form-grid"><label>{t("modelKey")}<input name="model_key" type="password" autoComplete="off" placeholder={t("keepKey")} /></label><label>{t("reasoning")}<select name="reasoning" defaultValue={config.model.reasoning}>{["none", "low", "medium", "high"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label></div>
+      </>}
     </section><section className="settings-section"><h2><FileText size={18} />{t("modelUsage")}</h2>
       <div className="table-scroll"><table><thead><tr><th>{t("type")}</th>{["inputTokens", "cachedTokens", "uncachedTokens", "outputTokens"].map(key => <th key={key}>{t(key)}</th>)}<th>{t("time")}</th></tr></thead>
         <tbody>{([["observation", "summaryGeneration"], ["classification", "sharingDecision"]] as const).map(([purpose, label]) => {
@@ -386,12 +395,26 @@ function App() {
       submit: async data => { const result = await api("/api/projects", data); selectProject(result.id); changed(); } });
   }
   function addRepo() {
-    setDialog({ title: t("addRepo"), fields: [{ name: "repo", label: t("repository"), required: true, placeholder: t("repoPlaceholder") }],
+    setDialog({ title: t("addRepo"), fields: [
+      { name: "repo", label: t("repository"), required: true, placeholder: t("repoPlaceholder") },
+      { name: "proxy_url", label: t("proxyUrl"), type: "url", placeholder: t("proxyOptional"), hint: t("cloudProxyHint") },
+      { name: "proxy_username", label: t("proxyUsername"), maxLength: 300, placeholder: t("proxyOptional") },
+      { name: "proxy_password", label: t("proxyPassword"), type: "password", maxLength: 1000, placeholder: t("proxyOptional") },
+    ],
       submit: data => mutate(`/api/projects/${projectId}/repos`, data) });
+  }
+  function editRepoProxy(repo: any) {
+    setDialog({ title: t("editRepoProxy"), fields: [
+      { name: "repo", label: t("repository"), required: true, value: repo.repo },
+      { name: "proxy_url", label: t("proxyUrl"), type: "url", value: repo.proxy_url, placeholder: t("proxyOptional"), hint: t("cloudProxyHint") },
+      { name: "proxy_username", label: t("proxyUsername"), maxLength: 300, placeholder: t("keepProxyCredential") },
+      { name: "proxy_password", label: t("proxyPassword"), type: "password", maxLength: 1000, placeholder: t("keepProxyCredential") },
+      { name: "clear_proxy_credentials", label: t("clearProxyCredentials"), type: "checkbox", hint: t("clearProxyCredentialsHint") },
+    ], submit: data => mutate(`/api/projects/${projectId}/repos/proxy`, data, "PUT") });
   }
   function createAccount() {
     setDialog({ title: t("createAccount"), fields: [nameField(), { name: "email", label: t("email"), type: "email", required: true },
-      { name: "password", label: t("password"), type: "password", required: true, placeholder: t("passwordHint") },
+      { name: "password", label: t("password"), type: "password", required: true, minLength: 12, maxLength: 128, placeholder: t("passwordHint") },
       { name: "role", label: t("role"), options: roleOptions, value: "member" }], submit: data => mutate("/api/users", data) });
   }
   async function addMember() {
@@ -523,8 +546,8 @@ function App() {
         {!isLocal && view === "projects" && (projects.length ? <div className="table-scroll"><table><thead><tr><th>{t("project")}</th><th>{t("sharedMemories")}</th><th>{t("repoCount")}</th><th>{t("memberCount")}</th><th>{t("role")}</th><th /></tr></thead>
           <tbody>{projects.map(p => <tr key={p.id}><td><strong>{p.name}</strong><small>{p.description}</small></td><td>{number(p.memory_count, locale)}</td><td>{number(p.repo_count, locale)}</td><td>{number(p.member_count, locale)}</td><td>{t(p.member_role)}</td>
             <td><IconButton title={t("viewAll")} onClick={() => { selectProject(p.id); navigate("memories"); }}><ArrowRight size={17} /></IconButton></td></tr>)}</tbody></table></div> : <Empty title={t("noProject")} detail={t("noProjectDetail")}>{user?.role === "admin" && <button className="primary" onClick={createProject}><Plus size={16} />{t("newProject")}</button>}</Empty>)}
-        {!isLocal && view === "repositories" && (records.length ? <div className="table-scroll"><table><thead><tr><th>{t("repository")}</th><th>{t("project")}</th><th /></tr></thead><tbody>
-          {records.map(r => <tr key={r.repo}><td><span className="cell-with-icon"><GitBranch size={17} /><code>{r.repo}</code></span></td><td>{project?.name}</td><td>{projectAdmin && <IconButton title={t("remove")} onClick={() => setConfirmation({ title: t("confirmRemove"), action: () => mutate(`/api/projects/${projectId}/repos`, { repo: r.repo }, "DELETE") })}><Trash2 size={16} /></IconButton>}</td></tr>)}</tbody></table></div> : <Empty title={t("noRepos")} detail={t("noReposDetail")} />)}
+        {!isLocal && view === "repositories" && (records.length ? <div className="table-scroll"><table><thead><tr><th>{t("repository")}</th><th>{t("project")}</th><th>{t("proxy")}</th><th /></tr></thead><tbody>
+          {records.map(r => <tr key={r.repo}><td><span className="cell-with-icon"><GitBranch size={17} /><code>{r.repo}</code></span></td><td>{project?.name}</td><td><Status state={r.proxy_configured ? "configured" : "unconfigured"} /></td><td>{projectAdmin && <span className="row-actions"><IconButton title={t("editRepoProxy")} onClick={() => editRepoProxy(r)}><Pencil size={16} /></IconButton><IconButton title={t("remove")} onClick={() => setConfirmation({ title: t("confirmRemove"), action: () => mutate(`/api/projects/${projectId}/repos`, { repo: r.repo }, "DELETE") })}><Trash2 size={16} /></IconButton></span>}</td></tr>)}</tbody></table></div> : <Empty title={t("noRepos")} detail={t("noReposDetail")} />)}
         {!isLocal && view === "members" && <>
           {records.length ? <div className="table-scroll"><table><thead><tr><th>{t("member")}</th><th>{t("email")}</th><th>{t("role")}</th><th>{t("createdAt")}</th><th /></tr></thead><tbody>
             {records.map(r => <tr key={r.id}><td><span className="cell-with-icon"><span className="avatar">{r.name.slice(0, 1)}</span><strong>{r.name}</strong></span></td><td>{r.email}</td><td>{t(r.role)}</td><td>{formatDate(r.joined_at, locale)}</td><td>{projectAdmin && r.id !== user?.id && <IconButton title={t("remove")} onClick={() => setConfirmation({ title: t("confirmRemove"), action: () => mutate(`/api/projects/${projectId}/members/${r.id}`, undefined, "DELETE") })}><Trash2 size={16} /></IconButton>}</td></tr>)}

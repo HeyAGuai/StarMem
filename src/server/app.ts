@@ -12,10 +12,22 @@ import { mountUi, securityHeaders } from "../web.ts";
 import { publicOrigin } from "./origin.ts";
 import { gitCommitUrl, gitFileUrl } from "../shared/git.ts";
 import { fetchCommit, gitIntegration } from "./git.ts";
+import { decryptProxyCredentials, encryptProxyCredentials } from "./proxy.ts";
 
 const accountSchema = z.object({ email: z.email().max(200).transform(v => v.toLowerCase()), name: z.string().min(1).max(80), password: z.string().min(12).max(128) });
 const idSchema = z.uuid();
 const nameSchema = z.string().trim().min(1).max(100);
+const proxyUrlSchema = z.string().max(500).refine(v => {
+  if (!v) return true;
+  const url = new URL(v);
+  return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password && !!url.hostname;
+}, "invalid_proxy");
+const repositorySchema = z.object({
+  repo: z.string().max(500),
+  proxy_url: proxyUrlSchema.default(""),
+  proxy_username: z.string().max(300).default(""),
+  proxy_password: z.string().max(1000).default(""),
+}).strict();
 const json = async <T>(c: any, schema: z.ZodType<T>): Promise<T> => {
   try { return schema.parse(await c.req.json()); } catch { throw new AppError("invalid_input"); }
 };
@@ -225,18 +237,43 @@ export function createTeamApp(db: Sql) {
     const user = await authenticate(c, db, true);
     const id = inputId(c.req.param("id"));
     await requireProject(db, user, id);
-    return c.json({ repos: await db.query("SELECT repo FROM repositories WHERE project_id=$1 ORDER BY repo", [id]) });
+    const repos = await db.query<{ repo: string; proxy_url: string }>("SELECT repo,proxy_url FROM repositories WHERE project_id=$1 ORDER BY repo", [id]);
+    return c.json({ repos: repos.map(repo => ({ ...repo, proxy_configured: !!repo.proxy_url })) });
   });
   app.post("/api/projects/:id/repos", async c => {
     const user = await authenticate(c, db, true);
     const id = inputId(c.req.param("id"));
     await requireProject(db, user, id, true);
-    const body = await json(c, z.object({ repo: z.string().max(500) }));
+    const body = await json(c, repositorySchema);
     const repo = normalizeRepo(body.repo);
     if (!repo) throw new AppError("invalid_input");
-    await db.query("INSERT INTO repositories VALUES ($1,$2)", [repo, id]);
+    if ((body.proxy_username || body.proxy_password) && !body.proxy_url) throw new AppError("invalid_input");
+    await db.query("INSERT INTO repositories(repo,project_id,proxy_url,proxy_credentials) VALUES ($1,$2,$3,$4)",
+      [repo, id, body.proxy_url, encryptProxyCredentials({ username: body.proxy_username, password: body.proxy_password })]);
     await audit(db, user, id, repo, "repo_added");
     return c.json({ repo }, 201);
+  });
+  app.put("/api/projects/:id/repos/proxy", async c => {
+    const user = await authenticate(c, db, true);
+    const id = inputId(c.req.param("id"));
+    await requireProject(db, user, id, true);
+    const body = await json(c, repositorySchema.extend({ clear_proxy_credentials: z.boolean().default(false) }));
+    const repo = normalizeRepo(body.repo);
+    if (!repo || ((body.proxy_username || body.proxy_password) && !body.proxy_url) ||
+      (body.clear_proxy_credentials && (body.proxy_username || body.proxy_password))) throw new AppError("invalid_input");
+    const [current] = await db.query<{ repo: string; proxy_url: string; proxy_credentials: string }>(
+      "SELECT repo,proxy_url,proxy_credentials FROM repositories WHERE project_id=$1 AND repo=$2", [id, repo]);
+    if (!current) throw new AppError("not_found", 404);
+    const previous = body.clear_proxy_credentials || !body.proxy_url
+      ? { username: "", password: "" }
+      : decryptProxyCredentials(current.proxy_credentials);
+    const credentials = body.proxy_username || body.proxy_password
+      ? { username: body.proxy_username || previous.username, password: body.proxy_password || previous.password }
+      : previous;
+    await db.query("UPDATE repositories SET proxy_url=$1,proxy_credentials=$2 WHERE project_id=$3 AND repo=$4",
+      [body.proxy_url, encryptProxyCredentials(credentials), id, repo]);
+    await audit(db, user, id, repo, "repo_proxy_updated");
+    return c.json({ repo, proxy_url: body.proxy_url, proxy_configured: !!body.proxy_url });
   });
   app.delete("/api/projects/:id/repos", async c => {
     const user = await authenticate(c, db, true);
@@ -376,16 +413,18 @@ export function createTeamApp(db: Sql) {
     const user = await authenticate(c, db, true);
     const id = inputId(c.req.param("id"));
     await requireProject(db, user, id);
-    const repos = await db.query<{ repo: string }>("SELECT repo FROM repositories WHERE project_id=$1 ORDER BY repo", [id]);
-    return c.json({ integrations: repos.map(({ repo }) => gitIntegration(repo)) });
+    const repos = await db.query<{ repo: string; proxy_url: string }>("SELECT repo,proxy_url FROM repositories WHERE project_id=$1 ORDER BY repo", [id]);
+    return c.json({ integrations: repos.map(repo => gitIntegration(repo.repo, repo)) });
   });
   app.post("/api/projects/:id/integrations/commit", async c => {
     const user = await authenticate(c, db, true);
     const projectId = inputId(c.req.param("id"));
     await requireProject(db, user, projectId);
     const body = await json(c, z.object({ repo: z.string().max(500), commit: z.string().max(128), memory_id: z.uuid().optional() }).strict());
-    if (!(await db.query("SELECT repo FROM repositories WHERE project_id=$1 AND repo=$2", [projectId, body.repo])).length) throw new AppError("forbidden", 403);
-    const result = await fetchCommit(body.repo, body.commit);
+    const [repository] = await db.query<{ repo: string; proxy_url: string; proxy_credentials: string }>(
+      "SELECT repo,proxy_url,proxy_credentials FROM repositories WHERE project_id=$1 AND repo=$2", [projectId, body.repo]);
+    if (!repository) throw new AppError("forbidden", 403);
+    const result = await fetchCommit(body.repo, body.commit, repository);
     if (body.memory_id) {
       const [memory] = await db.query("SELECT id FROM memories WHERE id=$1 AND project_id=$2", [body.memory_id, projectId]);
       if (!memory) throw new AppError("invalid_input");

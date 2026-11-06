@@ -70,6 +70,16 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
   await expect(page.getByText("github.com/starmem-fixture/app", { exact: true })).toBeVisible();
+  const repositoryRow = page.getByRole("row").filter({ hasText: "github.com/starmem-fixture/app" });
+  await repositoryRow.getByRole("button", { name: "设置仓库代理" }).click();
+  await page.getByRole("dialog").getByLabel("代理地址").fill("http://proxy.example:7890");
+  await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
+  await expect(repositoryRow.getByText("已配置")).toBeVisible();
+  await repositoryRow.getByRole("button", { name: "设置仓库代理" }).click();
+  await page.getByRole("dialog").getByLabel("代理地址").fill("");
+  await page.getByRole("dialog").getByRole("checkbox").check();
+  await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
+  await expect(repositoryRow.getByText("未配置")).toBeVisible();
   await page.reload();
   await expect(page.getByText("github.com/starmem-fixture/app", { exact: true })).toBeVisible();
   await page.goBack();
@@ -150,6 +160,8 @@ test("local dashboard, private note, queue, settings and locale persistence", as
   await expect(page.getByRole("heading", { name: "上传队列", exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
   await expect(page.getByLabel("团队服务地址")).toBeVisible();
+  await expect(page.getByLabel("模型来源")).toHaveValue("auto");
+  await expect(page.getByText("网络代理")).toHaveCount(0);
   await expect(page.getByRole("row").filter({ hasText: "摘要生成" }).getByRole("cell", { name: "1,024", exact: true })).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "共享判定" }).getByRole("cell", { name: "未返回", exact: true })).toHaveCount(2);
   await page.getByLabel("语言").selectOption("en-US");

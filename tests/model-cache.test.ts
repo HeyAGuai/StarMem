@@ -13,6 +13,7 @@ function fixture() {
   const entry = { dir, store: new LocalStore(dir) };
   fixtures.push(entry);
   const config = readConfig(dir);
+  config.model.source = "api";
   config.model.model = "fixture-model";
   return { entry, config, capture(id: string, event = "PostToolUse", content = `Verified fixture ${id}`, session = "one") {
     entry.store.capture({ id, event, content, session_id: session, agent: "claude", cwd: dir });

@@ -4,6 +4,25 @@ import { memoryContentSchema } from "../shared/types.ts";
 import { privacyReason } from "../shared/privacy.ts";
 import { AppError } from "../shared/errors.ts";
 
+function hostModelConfig(config: LocalConfig) {
+  const baseUrl = process.env.STARMEM_HOST_MODEL_BASE_URL || process.env.OPENAI_BASE_URL || config.model.base_url;
+  const model = process.env.STARMEM_HOST_MODEL_NAME || process.env.OPENAI_MODEL || config.model.model;
+  const key = process.env.STARMEM_HOST_MODEL_KEY || process.env.OPENAI_API_KEY || "";
+  if (!key || !model) throw new AppError("host_model_unavailable");
+  return {
+    config: { ...config, model: { ...config.model, source: "api" as const, base_url: baseUrl, model, api: (process.env.STARMEM_HOST_MODEL_API === "responses" ? "responses" : config.model.api), reasoning: config.model.reasoning } },
+    key,
+  };
+}
+
+export function modelConfigured(config: LocalConfig, key: string) {
+  if (config.model.source === "auto") {
+    return !!(process.env.STARMEM_HOST_MODEL_KEY || process.env.OPENAI_API_KEY) &&
+      !!(process.env.STARMEM_HOST_MODEL_NAME || process.env.OPENAI_MODEL || config.model.model);
+  }
+  return !!key && !!config.model.model;
+}
+
 export interface ModelMessage { role: "user" | "assistant"; content: string }
 export interface ModelUsage {
   model?: string;
@@ -21,8 +40,9 @@ export type ModelCall = (system: string, input: string, options?: {
 
 export function modelCaller(config: LocalConfig, key: string, request: typeof fetch = fetch, onUsage?: (usage: ModelUsage) => void): ModelCall {
   return async (system, input, options = {}) => {
-    if (!key || !config.model.model) throw new AppError("model_not_configured");
-    const { model, base_url, api, reasoning } = config.model;
+    const resolved = config.model.source === "auto" ? hostModelConfig(config) : { config, key };
+    if (!resolved.key || !resolved.config.model.model) throw new AppError("model_not_configured");
+    const { model, base_url, api, reasoning } = resolved.config.model;
     const messages: ModelMessage[] = [...(options.history || []), { role: "user", content: input }];
     const body = api === "responses" ? {
       model, instructions: system, input: messages, store: false, max_output_tokens: 4000,
@@ -35,7 +55,7 @@ export function modelCaller(config: LocalConfig, key: string, request: typeof fe
     let response: Response;
     try {
       response = await request(`${base_url.replace(/\/$/, "")}/${api === "responses" ? "responses" : "chat/completions"}`, {
-        method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        method: "POST", headers: { Authorization: `Bearer ${resolved.key}`, "Content-Type": "application/json" },
         body: JSON.stringify(body), signal: AbortSignal.timeout(45000),
       });
     } catch {

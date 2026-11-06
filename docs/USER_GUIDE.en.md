@@ -30,6 +30,13 @@ Production deployments require a setup token.
 Having an account does not grant project access. Team administrators also need
 project membership to read project memories. Register Git origins, not local paths.
 
+Project administrators can configure a proxy separately for each repository.
+The cloud server uses it to reach GitHub/GitLab; the proxy must be reachable from
+the cloud server and does not change a member's local network. Proxy credentials
+are encrypted at rest. The deployment administrator must set
+`STARMEM_PROXY_ENCRYPTION_KEY` before credentials can be saved. A URL without
+credentials does not require this key.
+
 ## 3. Local Installation and Connection
 
 Install Git, Bun 1.3+ and Node.js 20+. You need read access to this private repository.
@@ -48,10 +55,19 @@ listens on loopback and does not require website sign-in.
 1. Sign in to the team website and issue a separate device key for this computer.
 2. Copy and save it immediately. The full key is shown only once.
 3. Open local Settings and enter https://agent.starai.chat and your device key.
-4. Enter your model API URL, model name, API type and personal model key.
-5. Save and check the connection and model configuration status.
+4. The default source is Local service API. It only uses independently
+   callable API environment settings available to the StarMem local service; it
+   does not read Codex/Claude's internal model selection.
+5. If the Agent only has a subscription session, StarMem cannot reuse that
+   login and reports an error. Select Custom API and enter a
+   model URL, name, API type and key instead.
+6. Save and check the connection and model configuration status.
 
 Model keys stay local. Empty key fields preserve existing keys when saving.
+Automatic mode reads `OPENAI_API_KEY` and `OPENAI_MODEL` from the StarMem local
+service environment. Use `STARMEM_HOST_MODEL_BASE_URL` and
+`STARMEM_HOST_MODEL_NAME` for an OpenAI-compatible endpoint. A subscription
+login is not an API credential.
 Memories predating team connection or project membership do not upload.
 Manually created notes stay local.
 
@@ -99,6 +115,9 @@ team server. Retraction removes online content; older backups expire on schedule
 | No shared memories | Git origin, repository registration, membership, local connection and model |
 | Invalid device key | Account ownership, key revocation and account status |
 | Model not configured | Model URL, name and personal key in local Settings |
+| Host model unavailable | If the host only has a subscription session, configure an independently callable API under Custom API |
+| Cloud Git service unreachable | Set a proxy for that repository in the cloud Repositories view; verify the URL is reachable from the cloud server |
+| Cannot save proxy credentials | Ask the deployment administrator to set `STARMEM_PROXY_ENCRYPTION_KEY` |
 | Repeated retries | Read the local record reason, fix configuration, then Retry |
 | Incorrect setup token | Ask the deployment administrator for the token |
 

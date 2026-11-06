@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalStore } from "../src/local/store.ts";
 import { createLocalApp } from "../src/local/app.ts";
-import { readConfig, writeSecrets } from "../src/local/config.ts";
+import { readConfig, readSecrets, writeSecrets } from "../src/local/config.ts";
 import { normalizeHook, observeSession } from "../src/local/observer.ts";
 import { modelCaller } from "../src/local/model.ts";
 import { createProxyFetch } from "../src/shared/http.ts";
@@ -47,6 +47,23 @@ test("private dashboard stores manual memories and locale without exposing secre
   expect(statSync(join(dir, "credentials.json")).mode & 0o777).toBe(0o600);
   expect(statSync(dir).mode & 0o777).toBe(0o700);
 });
+test("legacy local proxy settings migrate away while device and model keys remain", () => {
+  const dir = mkdtempSync(join(tmpdir(), "starmem-config-"));
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({
+    team_url: "https://agent.starai.chat", proxy_url: "http://127.0.0.1:7890",
+    model: { base_url: "https://api.openai.com/v1", model: "fixture", api: "chat", reasoning: "low" },
+    locale: "zh-CN", connected_at: null,
+  }));
+  writeFileSync(join(dir, "credentials.json"), JSON.stringify({
+    device_key: "fixture-device-key", model_key: "fixture-model-key",
+    proxy_username: "legacy-user", proxy_password: "legacy-password",
+  }));
+  expect(readConfig(dir).model.source).toBe("auto");
+  expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))).not.toHaveProperty("proxy_url");
+  writeSecrets({ model_key: "updated-model-key" }, dir);
+  expect(readSecrets(dir)).toEqual({ device_key: "fixture-device-key", model_key: "updated-model-key" });
+  rmSync(dir, { recursive: true });
+});
 test("same upstream session ID cannot mix repositories or agents", () => {
   const raw = { session_id: "one", cwd: "/tmp/a", hook_event_name: "Stop", last_assistant_message: "done" };
   expect(normalizeHook("claude", raw).session_id).not.toBe(normalizeHook("codex", raw).session_id);
@@ -65,6 +82,7 @@ test("observer retains new events that arrive while a model request is in flight
 test("model provider supports chat and Responses without leaking provider errors", async () => {
   const dir = mkdtempSync(join(tmpdir(), "starmem-model-"));
   const config = readConfig(dir);
+  config.model.source = "api";
   config.model.model = "test-model";
   for (const mode of ["chat", "responses"] as const) {
     config.model.api = mode;
@@ -80,6 +98,30 @@ test("model provider supports chat and Responses without leaking provider errors
   }
   await expect(modelCaller(config, "fixture-only", (async () => new Response("sensitive-provider-debug", { status: 500 })) as any)("system", "input")).rejects.toThrow("model_unavailable");
   rmSync(dir, { recursive: true });
+});
+test("automatic model source uses only a callable API and rejects missing host API credentials", async () => {
+  const envKeys = ["STARMEM_HOST_MODEL_KEY", "STARMEM_HOST_MODEL_NAME", "OPENAI_API_KEY", "OPENAI_MODEL"] as const;
+  const previous = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
+  for (const key of envKeys) delete process.env[key];
+  const config = readConfig();
+  try {
+    await expect(modelCaller(config, "", fetch)("system", "input")).rejects.toThrow("host_model_unavailable");
+    process.env.OPENAI_API_KEY = "fixture-api-key";
+    process.env.OPENAI_MODEL = "fixture-model";
+    let captured: any;
+    const call = modelCaller(config, "", (async (url: any, init: any) => {
+      captured = { url, authorization: init.headers.Authorization };
+      return Response.json({ choices: [{ message: { content: "OK" } }] });
+    }) as any);
+    expect(await call("system", "input")).toBe("OK");
+    expect(captured.url).toContain("/chat/completions");
+    expect(captured.authorization).toBe("Bearer fixture-api-key");
+  } finally {
+    for (const key of envKeys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
 });
 test("proxy fetch carries configured proxy without exposing credentials", async () => {
   let captured: any;

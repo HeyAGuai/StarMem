@@ -10,17 +10,13 @@ export const configSchema = z.object({
     const u = new URL(v);
     return !u.username && !u.password && (u.protocol === "https:" || (u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)));
   }).default("https://agent.starai.chat"),
-  proxy_url: z.string().max(500).refine(v => {
-    if (!v) return true;
-    const u = new URL(v);
-    return ["http:", "https:"].includes(u.protocol) && !u.username && !u.password && !!u.hostname;
-  }).default(""),
   model: z.object({
+    source: z.enum(["auto", "api"]).default("auto"),
     base_url: z.url().refine(v => ["http:", "https:"].includes(new URL(v).protocol) && !new URL(v).password).default("https://api.openai.com/v1"),
     model: z.string().max(200).default(""),
     api: z.enum(["chat", "responses"]).default("chat"),
     reasoning: z.enum(["none", "low", "medium", "high"]).default("low"),
-  }).default({ base_url: "https://api.openai.com/v1", model: "", api: "chat", reasoning: "low" }),
+  }).default({ source: "auto", base_url: "https://api.openai.com/v1", model: "", api: "chat", reasoning: "low" }),
   locale: z.enum(["zh-CN", "en-US"]).default("zh-CN"),
   connected_at: z.number().nullable().default(null),
 }).strict();
@@ -32,7 +28,12 @@ export function ensureDataDir(dir = dataDir()) {
 
 export function readConfig(dir = dataDir()): LocalConfig {
   const file = join(dir, "settings.json");
-  return configSchema.parse(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {});
+  if (!existsSync(file)) return configSchema.parse({});
+  const raw = JSON.parse(readFileSync(file, "utf8"));
+  const { proxy_url: _legacyProxyUrl, ...current } = raw;
+  const config = configSchema.parse(current);
+  if ("proxy_url" in raw) writeConfig(config, dir);
+  return config;
 }
 
 export function writeConfig(config: LocalConfig, dir = dataDir()) {
@@ -41,14 +42,20 @@ export function writeConfig(config: LocalConfig, dir = dataDir()) {
   chmodSync(join(dir, "settings.json"), 0o600);
 }
 
-export function readSecrets(dir = dataDir()): { device_key?: string; model_key?: string; proxy_username?: string; proxy_password?: string } {
+export function readSecrets(dir = dataDir()): { device_key?: string; model_key?: string } {
   const file = join(dir, "credentials.json");
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
 }
 
-export function writeSecrets(values: { device_key?: string; model_key?: string; proxy_username?: string; proxy_password?: string }, dir = dataDir()) {
+export function writeSecrets(values: { device_key?: string; model_key?: string }, dir = dataDir()) {
   ensureDataDir(dir);
   const file = join(dir, "credentials.json");
-  writeFileSync(file, JSON.stringify({ ...readSecrets(dir), ...values }), { mode: 0o600 });
+  const previous = readSecrets(dir);
+  const credentials = {
+    ...(previous.device_key !== undefined ? { device_key: previous.device_key } : {}),
+    ...(previous.model_key !== undefined ? { model_key: previous.model_key } : {}),
+    ...values,
+  };
+  writeFileSync(file, JSON.stringify(credentials), { mode: 0o600 });
   chmodSync(file, 0o600);
 }

@@ -1,15 +1,11 @@
 import { AppError } from "../shared/errors.ts";
 import { gitCommitUrl, gitProvider, gitWebUrl, type GitProvider } from "../shared/git.ts";
-import { createProxyFetch } from "../shared/http.ts";
+import { repositoryRequest } from "./proxy.ts";
 
-const request = createProxyFetch(process.env.STARMEM_HTTP_PROXY || "", {
-  username: process.env.STARMEM_HTTP_PROXY_USER,
-  password: process.env.STARMEM_HTTP_PROXY_PASSWORD,
-});
-
-export function gitIntegration(repo: string) {
+export function gitIntegration(repo: string, proxy: { proxy_url?: string; proxy_credentials?: string } = {}) {
   const provider = gitProvider(repo);
-  return { repo, provider, url: gitWebUrl(repo), configured: provider === "github" ? !!process.env.STARMEM_GITHUB_TOKEN : provider === "gitlab" ? !!process.env.STARMEM_GITLAB_TOKEN : false };
+  return { repo, provider, url: gitWebUrl(repo), configured: provider === "github" ? !!process.env.STARMEM_GITHUB_TOKEN : provider === "gitlab" ? !!process.env.STARMEM_GITLAB_TOKEN : false,
+    proxy_url: proxy.proxy_url || "", proxy_configured: !!proxy.proxy_url };
 }
 
 function parts(repo: string) {
@@ -18,9 +14,9 @@ function parts(repo: string) {
   return { host, path: path.join("/") };
 }
 
-export async function fetchCommit(repo: string, commit: string) {
+export async function fetchCommit(repo: string, commit: string, proxy: { proxy_url?: string; proxy_credentials?: string } = {}, request: typeof fetch = fetch) {
   const provider = gitProvider(repo);
-  if (!commit || provider === "unknown") return { ...gitIntegration(repo), commit, title: "", author: "", source_url: gitCommitUrl(repo, commit) };
+  if (!commit || provider === "unknown") return { ...gitIntegration(repo, proxy), commit, title: "", author: "", source_url: gitCommitUrl(repo, commit) };
   const { host, path } = parts(repo);
   const headers: Record<string, string> = { Accept: "application/json", "User-Agent": "StarMem" };
   let url = "";
@@ -33,13 +29,13 @@ export async function fetchCommit(repo: string, commit: string) {
     if (process.env.STARMEM_GITLAB_TOKEN) headers["PRIVATE-TOKEN"] = process.env.STARMEM_GITLAB_TOKEN;
   }
   let response: Response;
-  try { response = await request(url, { headers, signal: AbortSignal.timeout(15000) }); }
+  try { response = await repositoryRequest(proxy, request)(url, { headers, signal: AbortSignal.timeout(15000) }); }
   catch { throw new AppError("git_integration_unavailable"); }
   if (!response.ok) throw new AppError("git_integration_unavailable", response.status === 404 ? 404 : 502);
   let data: any;
   try { data = await response.json(); } catch { throw new AppError("git_integration_unavailable"); }
   return {
-    ...gitIntegration(repo), commit, title: provider === "github" ? data.commit?.message || "" : data.title || "",
+    ...gitIntegration(repo, proxy), commit, title: provider === "github" ? data.commit?.message || "" : data.title || "",
     author: provider === "github" ? data.commit?.author?.name || "" : data.author_name || "",
     source_url: gitCommitUrl(repo, commit),
   };

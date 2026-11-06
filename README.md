@@ -194,11 +194,19 @@ HTTPS Cookie 标为 Secure。PostgreSQL 没有宿主机端口映射。
 | `STARMEM_DATABASE_URL` | PostgreSQL连接，仅服务端使用 |
 | `STARMEM_PUBLIC_URL` | 生产服务的完整HTTPS地址 |
 | `STARMEM_SETUP_TOKEN` | 生产首次创建管理员的初始化凭证 |
-| `STARMEM_MODEL_KEY` | 可选本机模型密钥，不配置在服务端 |
-| `STARMEM_HTTP_PROXY` | 团队服务访问 GitHub/GitLab 等外部服务使用的 HTTP/HTTPS 代理 |
-| `STARMEM_HTTP_PROXY_USER` / `STARMEM_HTTP_PROXY_PASSWORD` | 服务端代理认证，部署环境变量提供 |
+| `STARMEM_MODEL_KEY` | 可选本机模型 API 密钥 |
+| `STARMEM_PROXY_ENCRYPTION_KEY` | 云端加密各仓库代理凭证的密钥；设置仓库代理账号密码前必须配置 |
+| `OPENAI_API_KEY` / `OPENAI_MODEL` | 可选 StarMem 本机服务进程可访问的独立 API 凭证与模型名；不会复用宿主订阅会话 |
+| `STARMEM_HOST_MODEL_BASE_URL` / `STARMEM_HOST_MODEL_NAME` | 可选指定自动来源使用的 OpenAI 兼容 API 地址和模型名 |
 | `STARMEM_GITHUB_TOKEN` / `STARMEM_GITLAB_TOKEN` | 可选服务端只读 Git 平台 Token，仅用于私有仓库元数据查询 |
 | `STARMEM_BUN` | 可选hook使用的Bun可执行文件路径 |
+
+只有需要保存仓库代理账号密码时才必须设置代理加密密钥。生成一次随机值后写入服务器 `.env`，
+并将其作为备份密钥妥善保管；更换或丢失密钥后，原有代理凭证将无法解密。
+
+```sh
+openssl rand -hex 32
+```
 
 备份容器每日执行一次 `pg_dump`，先校验归档再原子替换，保留至少14天。
 备份包含私有团队数据，应限制目录访问并另做异机加密备份。
@@ -238,7 +246,7 @@ docker compose exec -T backup sh -s /backups/starmem-TIMESTAMP.dump < deploy/res
 召回会按标题、相关文件、正文、当前分支和已验证标记排序，自动去重，并过滤已撤回或已被替代的记忆。
 看板和 MCP 还提供交接简报；成员可以标记记忆的依据、执行阶段、有效性和复核备注。
 记忆详情可以提交有帮助、不准确或已过时反馈，并记录纠错内容；共享记忆会自动关联仓库、提交和相关文件来源。
-本机设置支持 HTTP/HTTPS 代理，代理凭证只保存到本机权限为 `0600` 的 `credentials.json`，不会通过状态接口返回。
+云端项目可为每个仓库单独配置 HTTP/HTTPS 代理；代理凭证在服务端加密保存，接口不会回传凭证。
 本机设置会保留按日期、仓库、模型和用途汇总的模型 Token 用量，不保存请求正文。
 
 ## 验证

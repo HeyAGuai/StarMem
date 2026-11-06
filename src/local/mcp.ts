@@ -8,7 +8,6 @@ import { TeamClient } from "./sync.ts";
 import { recallLocal } from "./recall.ts";
 import { recallContextSchema } from "../shared/types.ts";
 import { safeFile } from "../shared/privacy.ts";
-import { createProxyFetch } from "../shared/http.ts";
 
 export async function startLocalMcp(dir: string, cwd: string) {
   const store = new LocalStore(dir);
@@ -23,8 +22,7 @@ export async function startLocalMcp(dir: string, cwd: string) {
       if (!context.repo) return { content: [{ type: "text", text: JSON.stringify({ memories: [], reason: "no_project_context" }) }] };
       const config = readConfig(dir);
       const secrets = readSecrets(dir);
-      const request = createProxyFetch(config.proxy_url, { username: secrets.proxy_username, password: secrets.proxy_password });
-      const team = config.connected_at && secrets.device_key ? new TeamClient(config.team_url, secrets.device_key, request) : undefined;
+      const team = config.connected_at && secrets.device_key ? new TeamClient(config.team_url, secrets.device_key) : undefined;
       const result = await recallLocal(store, context.repo, { ...query, files: query.files.filter(safeFile), branch: query.branch || context.branch }, action, team);
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
     });
