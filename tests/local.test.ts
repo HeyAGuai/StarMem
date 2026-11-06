@@ -103,7 +103,8 @@ test("automatic model source uses only a callable API and rejects missing host A
   const envKeys = ["STARMEM_HOST_MODEL_KEY", "STARMEM_HOST_MODEL_NAME", "OPENAI_API_KEY", "OPENAI_MODEL"] as const;
   const previous = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
   for (const key of envKeys) delete process.env[key];
-  const config = readConfig();
+  const { dir } = fixture();
+  const config = readConfig(dir);
   try {
     await expect(modelCaller(config, "", fetch)("system", "input")).rejects.toThrow("host_model_unavailable");
     process.env.OPENAI_API_KEY = "fixture-api-key";

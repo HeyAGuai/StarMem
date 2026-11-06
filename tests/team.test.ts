@@ -234,6 +234,25 @@ describe("sharing, recall and physical retraction", () => {
     const result = await (await request(`/api/projects/${projectId}/conflicts`, { cookie: memberCookie })).json();
     expect(result.conflicts.some((conflict: any) => conflict.reason.includes("共享文件"))).toBe(true);
   });
+  test("review history and evolution respect project permissions and are deleted on retraction", async () => {
+    const old = (await (await upload({ title: "Historical decision" })).json()).results[0].id;
+    const replacement = (await (await upload({ title: "Replacement decision" })).json()).results[0].id;
+    for (const body of [{ validity: "needs_review", note: "Check new requirements." },
+      { validity: "superseded", superseded_by: replacement, evidence: "verified", note: "Confirmed replacement." }]) {
+      expect((await request(`/api/memories/${old}/review`, { cookie: memberCookie, method: "PUT", body })).status).toBe(200);
+    }
+    const result = await (await request(`/api/memories/${old}/activity`, { cookie: memberCookie })).json();
+    expect(result.activity.map((event: any) => event.review.validity)).toEqual(["needs_review", "superseded"]);
+    expect(result.evolution.replacement.id).toBe(replacement);
+    expect(result.memory.title).toBe("Historical decision");
+    const reverse = await (await request(`/api/memories/${replacement}/activity`, { cookie: memberCookie })).json();
+    expect(reverse.evolution.predecessors.map((m: any) => m.id)).toEqual([old]);
+    expect((await request(`/api/memories/${old}/activity`, { cookie: outsiderCookie })).status).toBe(403);
+    expect((await request(`/api/memories/${old}/activity`, { key: memberKey })).status).toBe(401);
+    expect((await request(`/api/memories/${old}/retract`, { cookie: memberCookie, body: {} })).status).toBe(200);
+    expect(await db.query("SELECT id FROM memory_review_history WHERE memory_id=$1", [old])).toHaveLength(0);
+    expect((await request(`/api/memories/${old}/activity`, { cookie: memberCookie })).status).toBe(404);
+  });
   test("project tasks and risks are scoped and manageable", async () => {
     const created = await request(`/api/projects/${projectId}/work-items`, { cookie: memberCookie, body: {
       kind: "risk", title: "Proxy availability", description: "VPN may be unavailable", priority: "high", owner: "Member", due_date: "2026-12-01",

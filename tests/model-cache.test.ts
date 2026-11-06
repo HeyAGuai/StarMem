@@ -25,6 +25,29 @@ afterEach(() => {
 const skip = '<skip_summary reason="noise"/>';
 
 for (const api of ["chat", "responses"] as const) {
+  test(`${api}: cache routing is stable across callers and isolated by session and model`, async () => {
+    const { config } = fixture();
+    config.model.api = api;
+    const requests: any[] = [];
+    const request = (async (_url: any, init: any) => {
+      requests.push({ body: JSON.parse(init.body), headers: init.headers });
+      return Response.json(api === "chat" ? { choices: [{ message: { content: skip } }] } :
+        { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: skip }] }] });
+    }) as typeof fetch;
+    await modelCaller(config, "fixture-only", request)("system", "first", { cacheKey: "private-session-one" });
+    await modelCaller(config, "fixture-only", request)("system", "second", { cacheKey: "private-session-one" });
+    await modelCaller(config, "fixture-only", request)("system", "second", { cacheKey: "private-session-two" });
+    config.model.model = "other-model";
+    await modelCaller(config, "fixture-only", request)("system", "second", { cacheKey: "private-session-one" });
+    const keys = requests.map(r => r.body.prompt_cache_key);
+    expect(typeof keys[0]).toBe("string");
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[0]).not.toBe(keys[2]);
+    expect(keys[0]).not.toBe(keys[3]);
+    expect(keys[0]).not.toContain("private-session-one");
+    expect(requests.every(r => r.headers.session_id === r.body.prompt_cache_key)).toBe(true);
+  });
+
   test(`${api}: successful observation and checkpoint preserve the previous request prefix after restart`, async () => {
     const { entry, config, capture } = fixture();
     config.model.api = api;
@@ -51,6 +74,28 @@ for (const api of ["chat", "responses"] as const) {
     expect(second[2].content).not.toContain("Verified fixture first");
   });
 
+  test.each([0, 1600])(`${api}: real usage parsing selects compact or cached history, cached=%i`, async cached => {
+    const { entry, config, capture } = fixture();
+    config.model.api = api;
+    const bodies: any[] = [];
+    const output = "<observation><type>discovery</type><title>Recorded finding</title><narrative>Verified fixture</narrative></observation>";
+    const call = modelCaller(config, "fixture-only", (async (_url, init) => {
+      bodies.push(JSON.parse(init!.body as string));
+      const usage = api === "chat" ? { prompt_tokens: 2000, prompt_tokens_details: { cached_tokens: cached } }
+        : { input_tokens: 2000, input_tokens_details: { cached_tokens: cached } };
+      return Response.json(api === "chat" ? { choices: [{ message: { content: output } }], usage } :
+        { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: output }] }], usage });
+    }) as typeof fetch);
+    for (let i = 0; i < 3; i++) {
+      capture(`batch-${i}`, "Stop", `source-event-${i}`);
+      await observeSession(entry.store, "one", call);
+    }
+    expect(bodies.every(body => body.prompt_cache_key === bodies[0].prompt_cache_key)).toBe(true);
+    expect(JSON.stringify(bodies[2]).includes("source-event-0")).toBe(cached > 0);
+    expect(JSON.stringify(bodies[2])).toContain("Recorded finding");
+    expect(entry.store.events("one")).toHaveLength(0);
+  });
+
   test(`${api}: usage distinguishes a missing cache field from a reported zero`, async () => {
     const { config } = fixture();
     config.model.api = api;
@@ -73,6 +118,96 @@ for (const api of ["chat", "responses"] as const) {
   });
 }
 
+test("zero cache hits compact raw history instead of paying to resend it indefinitely", async () => {
+  const { entry, capture } = fixture();
+  const histories: string[] = [];
+  for (let i = 0; i < 6; i++) {
+    capture(`miss-${i}`, "PostToolUse", `raw-event-${i} ${"fixture output ".repeat(800)}`);
+    await observeSession(entry.store, "one", async (_system, input, options) => {
+      histories.push(JSON.stringify(options?.history));
+      expect(Buffer.byteLength(input)).toBeLessThanOrEqual(8000);
+      options?.onUsage?.({ purpose: "observation", input_tokens: 3000, cached_tokens: 0, uncached_tokens: 3000, output_tokens: 40, recorded_at: Date.now() });
+      return `<observation><type>discovery</type><title>Finding ${i}</title><narrative>Verified durable finding ${i}</narrative></observation>`;
+    });
+  }
+  expect(histories[2]).not.toContain("raw-event-0");
+  expect(histories[2]).not.toContain("raw-event-1");
+  expect(histories[2]).toContain("Verified durable finding 0");
+  expect(histories[2]).toContain("Verified durable finding 1");
+  expect(Buffer.byteLength(histories[2])).toBeLessThan(5000);
+  expect(histories.slice(2).every(h => Buffer.byteLength(h) < 14000)).toBe(true);
+  expect(entry.store.list()).toHaveLength(6);
+});
+
+test("unreported or mostly uncached requests also compact history, including after restart", async () => {
+  const { entry, capture } = fixture();
+  for (let i = 0; i < 3; i++) {
+    capture(`unknown-${i}`, "Stop", `large raw history ${i} ${"fixture ".repeat(800)}`);
+    await observeSession(entry.store, "one", async (_system, _input, options) => {
+      if (i === 2) {
+        expect(JSON.stringify(options?.history)).not.toContain("large raw history");
+        expect(JSON.stringify(options?.history)).toContain("Finding");
+      }
+      if (i === 1) options?.onUsage?.({ purpose: "observation", input_tokens: 10000, cached_tokens: 1000, uncached_tokens: 9000, output_tokens: 40, recorded_at: Date.now() });
+      return "<observation><type>discovery</type><title>Finding</title><narrative>Verified outcome</narrative></observation>";
+    });
+    if (i === 1) { entry.store.close(); entry.store = new LocalStore(entry.dir); }
+  }
+});
+
+test("a compacted cold prefix gets a warm turn so the next request can reuse it", async () => {
+  const { entry, config, capture } = fixture();
+  config.model.api = "responses";
+  const bodies: any[] = [];
+  const output = "<observation><type>discovery</type><title>Finding</title><narrative>Verified fixture</narrative></observation>";
+  const call = modelCaller(config, "fixture-only", (async (_url, init) => {
+    bodies.push(JSON.parse(init!.body as string));
+    return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: output }] }],
+      usage: { input_tokens: 2000, input_tokens_details: { cached_tokens: bodies.length === 4 ? 1600 : 0 } } });
+  }) as typeof fetch);
+  for (let i = 0; i < 4; i++) {
+    capture(`cold-${i}`, "Stop", `source-event-${i}`);
+    await observeSession(entry.store, "one", call);
+  }
+  expect(JSON.stringify(bodies[2])).not.toContain("source-event-0");
+  expect(bodies[3].input.slice(0, bodies[2].input.length)).toEqual(bodies[2].input);
+  expect(bodies[3].prompt_cache_key).toBe(bodies[2].prompt_cache_key);
+});
+
+test("upgrading legacy history compacts it before the first cold request without clearing privacy", async () => {
+  const { entry, capture } = fixture();
+  capture("legacy", "PostToolUse", "<private>fictional private fixture</private> large legacy raw history");
+  await observeSession(entry.store, "one", async () =>
+    "<observation><type>discovery</type><title>Legacy outcome</title><narrative>Verified prior finding</narrative></observation>");
+  entry.store.db.query("DELETE FROM metadata WHERE key LIKE 'observer_requested:%'").run();
+  capture("upgraded", "Stop", "A new verified outcome");
+  await observeSession(entry.store, "one", async (_system, _input, options) => {
+    const history = JSON.stringify(options?.history);
+    expect(history).not.toContain("large legacy raw history");
+    expect(history).toContain("Verified prior finding");
+    return "<observation><type>discovery</type><title>New outcome</title><narrative>Verified new finding</narrative></observation>";
+  });
+  expect(entry.store.list().every(memory => memory.state === "local_only")).toBe(true);
+});
+
+test("tool batches wait for consolidation and repeated checkpoints share a persistent cooldown", async () => {
+  const { entry, capture } = fixture();
+  const now = Date.now();
+  capture("tool");
+  entry.store.db.query("UPDATE events SET created_at=?").run(now - 30000);
+  expect(entry.store.observerSessions(now)).toHaveLength(0);
+  expect(entry.store.observerSessions(now + 300000)).toHaveLength(1);
+  capture("checkpoint", "Stop");
+  expect(entry.store.observerSessions(now)).toHaveLength(1);
+  await observeSession(entry.store, "one", async () => skip);
+  entry.store.close();
+  entry.store = new LocalStore(entry.dir);
+  capture("next-checkpoint", "Stop");
+  expect(entry.store.observerSessions(now + 60000)).toHaveLength(0);
+  expect(entry.store.observerSessions(now + 121000)).toHaveLength(1);
+  expect(entry.store.events("one")).toHaveLength(1);
+});
+
 test("failed observation leaves history and pending events unchanged for retry", async () => {
   const { entry, capture } = fixture();
   const calls: any[] = [];
@@ -90,6 +225,18 @@ test("failed observation leaves history and pending events unchanged for retry",
   });
   expect(calls[1]).toEqual(calls[0]);
   expect(calls[1].history).toHaveLength(2);
+});
+
+test("failed model requests also keep a durable cooldown without deleting events", async () => {
+  const { entry, capture } = fixture();
+  const now = Date.now();
+  capture("failure", "Stop");
+  await expect(observeSession(entry.store, "one", async () => { throw new Error("fixture_unavailable"); })).rejects.toThrow();
+  entry.store.close();
+  entry.store = new LocalStore(entry.dir);
+  expect(entry.store.observerSessions(now + 60000)).toHaveLength(0);
+  expect(entry.store.observerSessions(now + 121000)).toHaveLength(1);
+  expect(entry.store.events("one")).toHaveLength(1);
 });
 
 test("history is isolated by session, provider, size and expiry", async () => {
@@ -127,19 +274,52 @@ test("sensitive historical events keep subsequent memories private and stay reda
   expect(entry.store.list()[0].reason).toBe("private_content");
 });
 
-test("history starts a new generation after eight calls without extending its retention deadline", async () => {
+test("healthy cache hits preserve eight request prefixes without extending the retention deadline", async () => {
   const { entry, capture } = fixture();
   const lengths: number[] = [];
   const started = Date.now() - 3600000;
   for (let i = 0; i < 9; i++) {
     capture(`turn-${i}`);
     await observeSession(entry.store, "one", async (_system, _input, options) => {
-      lengths.push(options!.history!.length); return skip;
+      lengths.push(options!.history!.length);
+      options?.onUsage?.({ purpose: "observation", input_tokens: 3000, cached_tokens: 2500, uncached_tokens: 500, output_tokens: 20, recorded_at: Date.now() });
+      return skip;
     });
     if (i === 0) entry.store.db.query("UPDATE observer_context SET created_at=?").run(started);
     if (i === 7) expect((entry.store.db.query("SELECT created_at FROM observer_context").get() as any).created_at).toBe(started);
   }
   expect(lengths).toEqual([0, 2, 4, 6, 8, 10, 12, 14, 0]);
+});
+
+test("compacting skipped sensitive history never clears the session privacy marker", async () => {
+  const { entry, capture } = fixture();
+  capture("private", "PostToolUse", "<private>fictional private fixture</private>");
+  await observeSession(entry.store, "one", async () => skip);
+  capture("miss", "Stop", "No new durable outcome");
+  await observeSession(entry.store, "one", async () => skip);
+  entry.store.close();
+  entry.store = new LocalStore(entry.dir);
+  capture("later", "Stop", "Verified outcome");
+  await observeSession(entry.store, "one", async (_system, _input, options) => {
+    expect(options?.history).toHaveLength(0);
+    return "<observation><type>discovery</type><title>Safe fixture</title><narrative>Verified outcome</narrative></observation>";
+  });
+  expect(entry.store.list()[0].state).toBe("local_only");
+  expect(entry.store.list()[0].reason).toBe("private_content");
+});
+
+test("large multilingual inputs have an encoded byte limit and retain both ends", async () => {
+  const { entry, capture } = fixture();
+  capture("large", "Stop", `Beginning evidence ${'中文"\\\n'.repeat(2000)} Final verified outcome`);
+  await observeSession(entry.store, "one", async (_system, input) => {
+    expect(Buffer.byteLength(input)).toBeLessThanOrEqual(8000);
+    const parsed = JSON.parse(input);
+    expect(parsed.checkpoint).toBe(true);
+    expect(parsed.events[0].content).toStartWith("Beginning evidence");
+    expect(parsed.events[0].content).toEndWith("Final verified outcome");
+    expect(parsed.events[0].content).toContain("[...truncated...]");
+    return skip;
+  });
 });
 
 test("memory, pending events and history advance atomically", async () => {

@@ -74,6 +74,15 @@ CREATE TABLE IF NOT EXISTS memory_reviews (
   content JSONB NOT NULL,
   reviewer_id TEXT NOT NULL REFERENCES users(id)
 );
+CREATE TABLE IF NOT EXISTS memory_review_history (
+  sequence BIGSERIAL PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+  content JSONB NOT NULL,
+  reviewer_id TEXT NOT NULL REFERENCES users(id),
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS review_history_memory ON memory_review_history(memory_id,sequence);
 CREATE TABLE IF NOT EXISTS memory_sources (
   id TEXT PRIMARY KEY,
   memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,

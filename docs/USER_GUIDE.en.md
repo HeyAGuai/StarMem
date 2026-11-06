@@ -119,10 +119,32 @@ client installation remains unverified. This is not a verified one-command insta
 1. Browse Private memories locally and inspect classification and retry states in Upload queue.
 2. Select a project on the team website and search Project memories.
 3. Authors can retract their memories. Project administrators can delete project memories.
+4. Open Activity in local memory details for capture, summary, privacy scope, classification,
+   upload and retry records. Earlier processing history is not reconstructed. Team Activity
+   retains new review records.
+5. Save validity, evidence, execution stage and notes in memory details. Each new review
+   keeps a snapshot in Activity. Review & evolution links to replacement and predecessor memories.
+6. Locally, Check file changes compares related files with the recorded commit, including
+   working changes. Changes recommend review without automatically changing validity.
+   Missing commits, files or matching local repositories produce an unknown result.
+
+Session start uses the same validity filters and ranking as MCP, with current branch and
+safe changed file names as context. Uploaded memories are returned only by team search.
+When the team is unavailable, only valid unuploaded local memories remain available and
+the brief reports the team query failure.
 
 Only new structured summaries passing local privacy checks and model sharing
 classification upload. Raw sessions, prompts and tool outputs are not sent to the
 team server. Retraction removes online content; older backups expire on schedule.
+
+Summary requests use stable anonymous cache keys. Each session waits at least two minutes
+between summaries; tool-only batches wait five minutes. Pending events remain queued.
+Each new batch is limited to 8,000 UTF-8 bytes, preserving the start and end of truncated content.
+If fewer than half the input tokens keep hitting the cache, or cache usage is missing, subsequent
+requests use at most 4,000 UTF-8 bytes of recent observations instead of raw tool history.
+Fresh prefixes get one warm-up reuse opportunity before another compaction.
+Compaction preserves privacy markers. Upstream cache hits are not guaranteed.
+Run `bun scripts/verify-model-cache.ts --live` for three paid synthetic requests that print only usage.
 
 ## 6. Troubleshooting
 

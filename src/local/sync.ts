@@ -1,6 +1,6 @@
 import { AppError } from "../shared/errors.ts";
 import { privacyReason, safeFile } from "../shared/privacy.ts";
-import { sharedMemorySchema, type LocalConfig, type LocalMemory, type ProjectPolicy } from "../shared/types.ts";
+import { sharedMemorySchema, type LocalConfig, type LocalMemory, type MemoryActivity, type ProjectPolicy } from "../shared/types.ts";
 import { compatibleAgents } from "./observer.ts";
 import { classify, type ModelCall } from "./model.ts";
 import type { LocalStore } from "./store.ts";
@@ -43,7 +43,7 @@ export class TeamClient {
     this.lastReconciledAt = Date.now();
     for (const item of retractions) {
       const local = store.get(item.client_memory_id);
-      if (local) store.update(local.id, { state: "retracted", reason: "retracted", approved: null, next_retry: null });
+      if (local) store.update(local.id, { state: "retracted", reason: "retracted", approved: null, next_retry: null }, "retraction");
     }
   }
 }
@@ -60,9 +60,9 @@ export class SyncEngine {
         m.reason === "retraction_pending" && m.remote_id && (!m.next_retry || m.next_retry <= Date.now()))) {
         try {
           await this.team.call(`/v1/team/memories/${memory.remote_id}/retract`, { reason: "author_retracted" });
-          this.store.update(memory.id, { reason: "author_retracted", next_retry: null });
+          this.store.update(memory.id, { reason: "author_retracted", next_retry: null }, "retraction");
         } catch {
-          this.store.update(memory.id, { attempts: memory.attempts + 1, next_retry: Date.now() + retryDelay(memory.attempts + 1) });
+          this.store.update(memory.id, { attempts: memory.attempts + 1, next_retry: Date.now() + retryDelay(memory.attempts + 1) }, "retraction");
         }
       }
       for (const memory of this.store.due()) await this.process(memory);
@@ -75,32 +75,34 @@ export class SyncEngine {
       : privacyReason({ title: memory.title, summary: memory.summary, facts: memory.facts, decisions: memory.decisions, fixes: memory.fixes, constraints: memory.constraints, files: memory.files })
         || (memory.files.some(f => !safeFile(f)) ? "absolute_path" : null);
     if (localReason) {
-      this.store.update(memory.id, { state: "local_only", reason: localReason, next_retry: null, approved: null });
+      this.store.update(memory.id, { state: "local_only", reason: localReason, next_retry: null, approved: null }, "eligibility");
       return;
     }
+    let phase: MemoryActivity["kind"] = "eligibility";
     try {
       const config = this.config();
       if (!config.connected_at) throw new AppError("team_not_configured");
       if (memory.created_at < config.connected_at) {
-        this.store.update(memory.id, { state: "local_only", reason: "historical_memory", next_retry: null });
+        this.store.update(memory.id, { state: "local_only", reason: "historical_memory", next_retry: null }, phase);
         return;
       }
       const project = await this.team.resolve(memory.repo);
       if (!project) {
-        this.store.update(memory.id, { state: "local_only", reason: "repo_not_registered", next_retry: null });
+        this.store.update(memory.id, { state: "local_only", reason: "repo_not_registered", next_retry: null }, phase);
         return;
       }
       if (memory.created_at < project.joined_at) {
-        this.store.update(memory.id, { state: "local_only", reason: "historical_memory", next_retry: null });
+        this.store.update(memory.id, { state: "local_only", reason: "historical_memory", next_retry: null }, phase);
         return;
       }
       let payload = memory.approved;
       if (!payload || payload.policy_version !== project.policy_version) {
+        phase = "classification";
         const { title, type, summary, facts, decisions, fixes, constraints, files } = memory;
         const verdict = await classify({ title, type, summary, facts, decisions, fixes, constraints, files }, project, this.model, memory.repo);
         if (this.store.get(memory.id)?.state === "retracted") return;
         if (verdict.decision === "local") {
-          this.store.update(memory.id, { state: "local_only", reason: verdict.reason, approved: null, next_retry: null });
+          this.store.update(memory.id, { state: "local_only", reason: verdict.reason, approved: null, next_retry: null }, phase);
           return;
         }
         payload = sharedMemorySchema.parse({
@@ -108,28 +110,29 @@ export class SyncEngine {
           agent: memory.agent, created_at: memory.created_at, policy_version: project.policy_version,
         });
         if (privacyReason(payload)) throw new AppError("model_unsafe_output");
-        this.store.update(memory.id, { state: "approved", reason: verdict.reason, approved: payload, next_retry: null });
+        this.store.update(memory.id, { state: "approved", reason: verdict.reason, approved: payload, next_retry: null }, phase);
       }
       if (this.store.get(memory.id)?.state === "retracted") return;
+      phase = "upload";
       const { results } = await this.team.call("/v1/team/memories/batch", { memories: [payload] });
       const result = results[0];
       if (this.store.get(memory.id)?.state === "retracted") {
-        this.store.update(memory.id, { remote_id: result.id, approved: null, reason: "retraction_pending", next_retry: 0 });
+        this.store.update(memory.id, { remote_id: result.id, approved: null, reason: "retraction_pending", next_retry: 0 }, "retraction");
         try {
           await this.team.call(`/v1/team/memories/${result.id}/retract`, { reason: "author_retracted" });
-          this.store.update(memory.id, { reason: "author_retracted", next_retry: null });
+          this.store.update(memory.id, { reason: "author_retracted", next_retry: null }, "retraction");
         } catch { /* Retraction remains pending and is retried without reviving the memory. */ }
         return;
       }
       this.store.update(memory.id, { state: result.status === "retracted" ? "retracted" : "uploaded",
         remote_id: result.id, reason: result.status === "retracted" ? "retracted" : "project_knowledge", next_retry: null,
-        ...(result.status === "retracted" ? { approved: null } : {}) });
+        ...(result.status === "retracted" ? { approved: null } : {}) }, phase);
     } catch (error) {
       if (this.store.get(memory.id)?.state === "retracted") return;
       const code = error instanceof AppError ? error.code : "processing_failed";
       const attempts = memory.attempts + 1;
       this.store.update(memory.id, { state: "failed_retrying", reason: code, attempts,
-        next_retry: Date.now() + retryDelay(attempts), ...(code === "invalid_policy" ? { approved: null } : {}) });
+        next_retry: Date.now() + retryDelay(attempts), ...(code === "invalid_policy" ? { approved: null } : {}) }, phase);
       if (code === "invalid_policy") await this.team.resolve(memory.repo, true).catch(() => {});
     }
   }
@@ -138,6 +141,6 @@ export class SyncEngine {
     if (!memory) throw new AppError("not_found", 404);
     if (memory.state === "retracted") return;
     if (memory.remote_id) await this.team.call(`/v1/team/memories/${memory.remote_id}/retract`, { reason: "author_retracted" });
-    this.store.update(id, { state: "retracted", reason: "author_retracted", approved: null, next_retry: null });
+    this.store.update(id, { state: "retracted", reason: "author_retracted", approved: null, next_retry: null }, "retraction");
   }
 }

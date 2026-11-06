@@ -457,9 +457,34 @@ export function createTeamApp(db: Sql) {
       const review = { ...body, reviewed_at: now, verified_at: body.evidence === "verified" ? now : null };
       await tx.query(`INSERT INTO memory_reviews VALUES ($1,$2,$3)
         ON CONFLICT(memory_id) DO UPDATE SET content=EXCLUDED.content,reviewer_id=EXCLUDED.reviewer_id`, [id, JSON.stringify(review), user.id]);
+      await tx.query("INSERT INTO memory_review_history(id,memory_id,content,reviewer_id,created_at) VALUES ($1,$2,$3,$4,$5)",
+        [crypto.randomUUID(), id, JSON.stringify(review), user.id, now]);
       await audit(tx, user, memory.project_id, id, "memory_reviewed");
     });
     return c.json({ ok: true });
+  });
+  app.get("/api/memories/:id/activity", async c => {
+    const user = await authenticate(c, db, true);
+    const id = inputId(c.req.param("id"));
+    const [memory] = await db.query(`SELECT m.*,r.content AS review FROM memories m
+      LEFT JOIN memory_reviews r ON r.memory_id=m.id WHERE m.id=$1`, [id]);
+    if (!memory) throw new AppError("not_found", 404);
+    await requireProject(db, user, memory.project_id);
+    const history = await db.query("SELECT id,content,created_at FROM memory_review_history WHERE memory_id=$1 ORDER BY sequence", [id]);
+    const related = await db.query(`SELECT m.id,m.content->>'title' AS title,r.content AS review
+      FROM memories m LEFT JOIN memory_reviews r ON r.memory_id=m.id
+      WHERE m.project_id=$1 AND (r.content->>'superseded_by'=$2 OR m.id=(
+        SELECT content->>'superseded_by' FROM memory_reviews WHERE memory_id=$2))
+      ORDER BY m.created_at,m.id`, [memory.project_id, id]);
+    const sources = await loadSources(db, [id]);
+    return c.json({ memory: { ...memory.content, id, repo: memory.repo, branch: memory.branch, commit: memory.commit_sha,
+      agent: memory.agent, user_id: memory.user_id, created_at: Number(memory.created_at), review: memory.review || defaultReview, sources: sources.get(id) || [] },
+      activity: history.map(row => ({
+        id: row.id, kind: "review", status: "completed", reason: "", created_at: Number(row.created_at), review: row.content,
+      })), evolution: {
+      replacement: related.find(row => row.id === memory.review?.superseded_by) || null,
+      predecessors: related.filter(row => row.review?.superseded_by === id).map(row => ({ ...row, review: row.review || defaultReview })),
+    } });
   });
   app.get("/api/projects/:id/handoff", async c => {
     const user = await authenticate(c, db, true);

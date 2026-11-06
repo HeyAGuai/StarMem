@@ -5,7 +5,8 @@ import type { LocalStore } from "./store.ts";
 import type { TeamClient } from "./sync.ts";
 
 export async function recallLocal(store: LocalStore, repo: string, context: RecallContext, action: "search" | "brief" | "handoff", team?: TeamClient) {
-  const local = store.recall(repo, context);
+  // Uploaded copies must not revive team records that were withdrawn or reviewed remotely.
+  const local = repo ? store.recall(repo, context).filter(memory => !memory.remote_id) : [];
   let shared: Reference[] = [], teamError = "";
   if (team) {
     try {

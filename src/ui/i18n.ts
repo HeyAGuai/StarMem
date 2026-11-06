@@ -78,6 +78,17 @@ export const zh = {
   connectionFailed: "连接失败", sessionExpired: "会话已过期，请重新登录", policyUpdated: "判定规则已更新",
   confirmDisable: "停用这个账号？", failed: "失败", yes: "是", no: "否", unknown: "未分类原因",
   retraction_pending: "已撤回，等待服务器确认",
+  activity: "处理时间线", evolution: "复核与演变", noActivity: "暂无历史记录，后续处理和复核将在这里记录。",
+  activity_capture: "事件采集", activity_summary: "摘要生成", activity_privacy: "隐私检查", activity_eligibility: "共享资格",
+  activity_classification: "共享判定", activity_upload: "上传", activity_retry: "重试", activity_retraction: "撤回",
+  activity_review: "复核", activity_freshness: "文件变化检查", activity_completed: "已完成", activity_blocked: "已阻断", activity_passed: "已通过",
+  privacy_event: "本批事件包含敏感内容，摘要仅保存在本机。", privacy_history: "摘要使用的历史上下文包含敏感事件，因此继续仅保存在本机。",
+  privacy_output: "模型输出触发隐私检查，摘要仅保存在本机。", privacy_content: "当前记忆内容触发隐私检查。",
+  fileFreshness: "相关文件", checkFiles: "检查文件变化", freshness_changed: "相关文件已变化，建议复核；记忆有效性尚未更改。",
+  freshness_unchanged: "相关文件与记忆记录的提交相比没有变化。", freshness_unknown: "缺少可用提交、相关文件或本机仓库，无法判断。",
+  replacementMemory: "后续替代记忆", previousMemories: "被此记忆替代的记录", noReplacement: "尚未指定替代记忆。",
+  noPredecessors: "暂无前序替代记录。", replacementUnavailable: "替代记忆已撤回或当前不可用。",
+  unknownStage: "未说明",
 };
 export type TextKey = keyof typeof zh;
 export const en: Record<TextKey, string> = {
@@ -160,4 +171,15 @@ export const en: Record<TextKey, string> = {
   connectionFailed: "Connection failed", sessionExpired: "Session expired; sign in again", policyUpdated: "Sharing policy updated",
   confirmDisable: "Disable this account?", failed: "Failed", yes: "Yes", no: "No", unknown: "Unclassified reason",
   retraction_pending: "Retracted; awaiting server confirmation",
+  activity: "Activity", evolution: "Review & evolution", noActivity: "No history yet. Future processing and reviews will appear here.",
+  activity_capture: "Event capture", activity_summary: "Summary generation", activity_privacy: "Privacy check", activity_eligibility: "Sharing eligibility",
+  activity_classification: "Sharing decision", activity_upload: "Upload", activity_retry: "Retry", activity_retraction: "Retraction",
+  activity_review: "Review", activity_freshness: "File change check", activity_completed: "Completed", activity_blocked: "Blocked", activity_passed: "Passed",
+  privacy_event: "Sensitive content in this event batch keeps the summary local.", privacy_history: "Sensitive events in the summary history keep this memory local.",
+  privacy_output: "The model output triggered a privacy check; the summary stays local.", privacy_content: "This memory's content triggered a privacy check.",
+  fileFreshness: "Related files", checkFiles: "Check file changes", freshness_changed: "Related files have changed. Review recommended; validity has not been changed.",
+  freshness_unchanged: "Related files are unchanged from the memory's recorded commit.", freshness_unknown: "A usable commit, related files or local repository is missing; freshness is unknown.",
+  replacementMemory: "Replacement memory", previousMemories: "Memories replaced by this one", noReplacement: "No replacement has been selected.",
+  noPredecessors: "No previous replacement records.", replacementUnavailable: "The replacement was retracted or is unavailable.",
+  unknownStage: "Unknown",
 };

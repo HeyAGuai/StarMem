@@ -29,3 +29,16 @@ export function gitContext(cwd: string) {
     root: git("rev-parse", "--show-toplevel") || cwd,
   };
 }
+
+export function changedFiles(cwd: string, commit = "HEAD"): string[] | null {
+  if (!/^(?:HEAD|[a-f0-9]{4,64})$/i.test(commit)) return null;
+  const result = spawnSync("git", ["-C", cwd, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", commit, "--"], {
+    encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (result.status !== 0) return null;
+  const untracked = spawnSync("git", ["-C", cwd, "ls-files", "--others", "--exclude-standard", "-z"], {
+    encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (untracked.status !== 0) return null;
+  return [...new Set([...result.stdout.split("\0"), ...untracked.stdout.split("\0")].filter(Boolean))];
+}

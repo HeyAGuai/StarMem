@@ -2,11 +2,20 @@ import { Database } from "bun:sqlite";
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { dataDir, ensureDataDir } from "./config.ts";
-import { defaultReview, memoryContentSchema, memoryReviewSchema, type LocalMemory, type MemoryContent, type QueueState, type RecallContext } from "../shared/types.ts";
+import { defaultReview, memoryContentSchema, memoryReviewSchema, type LocalMemory, type MemoryActivity, type MemoryContent, type QueueState, type RecallContext } from "../shared/types.ts";
 import { rankReferences } from "../shared/recall.ts";
 import { AppError } from "../shared/errors.ts";
 import { privacyReason, redactCapture, redactValue } from "../shared/privacy.ts";
 import type { ModelMessage, ModelUsage } from "./model.ts";
+
+const activityReasons = new Set([
+  "private_content", "secret_detected", "env_content", "personal_information", "absolute_path", "raw_content",
+  "no_project_context", "agent_not_compatible", "historical_memory", "repo_not_registered", "team_not_configured",
+  "project_knowledge", "project_decision", "project_fix", "project_constraint", "private", "sensitive", "not_project_relevant", "insufficient_context",
+  "model_not_configured", "model_unavailable", "host_model_unavailable", "model_invalid_output", "model_unsafe_output",
+  "unauthorized", "forbidden", "not_found", "invalid_input", "invalid_policy", "conflict", "rate_limited", "invalid_origin",
+  "internal_error", "team_unavailable", "processing_failed", "retracted", "author_retracted", "admin_deleted", "retraction_pending",
+]);
 
 export class LocalStore {
   db: Database;
@@ -29,6 +38,11 @@ export class LocalStore {
       );
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS memory_reviews (memory_id TEXT PRIMARY KEY REFERENCES memories(id), content TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS memory_activity (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
+        memory_id TEXT NOT NULL REFERENCES memories(id), content TEXT NOT NULL, created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS activity_memory ON memory_activity(memory_id,sequence);
       CREATE TABLE IF NOT EXISTS model_usage (
         recorded_at INTEGER NOT NULL, repo TEXT NOT NULL, model TEXT NOT NULL, purpose TEXT NOT NULL,
         input_tokens INTEGER, cached_tokens INTEGER, uncached_tokens INTEGER, output_tokens INTEGER
@@ -40,16 +54,26 @@ export class LocalStore {
       );
       DELETE FROM observer_context WHERE created_at < (unixepoch()*1000 - 86400000);`);
   }
-  add(content: MemoryContent, meta: { repo: string; cwd: string; branch: string; commit: string; agent: string; session_id: string; created_at?: number; id?: string; blocked?: boolean }) {
+  add(content: MemoryContent, meta: { repo: string; cwd: string; branch: string; commit: string; agent: string; session_id: string; created_at?: number; id?: string; blocked?: boolean; privacy_scope?: MemoryActivity["privacy_scope"]; captured_at?: number }) {
     const id = meta.id || crypto.randomUUID();
     const parsed = memoryContentSchema.parse(content);
     const reason = meta.blocked ? "private_content" : privacyReason(parsed)
       || (!meta.repo ? "no_project_context" : !["claude", "codex"].includes(meta.agent) ? "agent_not_compatible" : null);
     const safe = memoryContentSchema.parse(redactValue(parsed));
-    this.db.query(`INSERT OR IGNORE INTO memories
-      (id,content,repo,cwd,branch,commit_sha,agent,session_id,created_at,state,reason)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(id, JSON.stringify(safe), meta.repo, meta.cwd, meta.branch, meta.commit, meta.agent, meta.session_id,
-      meta.created_at ?? Date.now(), reason ? "local_only" : "pending_classification", reason ?? "");
+    this.db.transaction(() => {
+      const inserted = this.db.query(`INSERT OR IGNORE INTO memories
+        (id,content,repo,cwd,branch,commit_sha,agent,session_id,created_at,state,reason)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(id, JSON.stringify(safe), meta.repo, meta.cwd, meta.branch, meta.commit, meta.agent, meta.session_id,
+        meta.created_at ?? Date.now(), reason ? "local_only" : "pending_classification", reason ?? "");
+      if (!inserted.changes) return;
+      if (meta.captured_at !== undefined) {
+        this.recordActivity(id, { kind: "capture", status: "completed", reason: "", created_at: meta.captured_at });
+        this.recordActivity(id, { kind: "summary", status: "completed", reason: "" });
+      }
+      this.recordActivity(id, { kind: "privacy", status: meta.blocked || privacyReason(parsed) ? "blocked" : "passed",
+        reason: meta.blocked ? "private_content" : privacyReason(parsed) || "", ...(meta.blocked || privacyReason(parsed) ? { privacy_scope: meta.privacy_scope || "content" } : {}) });
+      this.recordActivity(id, { kind: "eligibility", status: reason ? "local_only" : "pending_classification", reason: reason || "" });
+    })();
     return this.get(id)!;
   }
   get(id: string): LocalMemory | null {
@@ -83,9 +107,32 @@ export class LocalStore {
         || replacement.review.validity !== "active") throw new AppError("invalid_input");
     }
     const now = Date.now();
-    this.db.query("INSERT OR REPLACE INTO memory_reviews VALUES (?,?)")
-      .run(id, JSON.stringify({ ...value, reviewed_at: now, verified_at: value.evidence === "verified" ? now : null }));
+    const review = { ...value, reviewed_at: now, verified_at: value.evidence === "verified" ? now : null };
+    this.db.transaction(() => {
+      this.db.query("INSERT OR REPLACE INTO memory_reviews VALUES (?,?)").run(id, JSON.stringify(review));
+      this.recordActivity(id, { kind: "review", status: "completed", reason: "", review });
+    })();
     return this.get(id)!.review;
+  }
+  recordActivity(id: string, event: Omit<MemoryActivity, "id" | "created_at"> & { created_at?: number }) {
+    const activity: MemoryActivity = { ...event, id: crypto.randomUUID(), created_at: event.created_at ?? Date.now(),
+      reason: activityReasons.has(event.reason) ? event.reason : event.reason ? "processing_failed" : "" };
+    this.db.query("INSERT INTO memory_activity(id,memory_id,content,created_at) VALUES (?,?,?,?)")
+      .run(activity.id, id, JSON.stringify(activity), activity.created_at);
+  }
+  activity(id: string) {
+    const memory = this.get(id);
+    if (!memory || memory.state === "retracted") throw new AppError("not_found", 404);
+    const rows = this.db.query("SELECT content FROM memory_activity WHERE memory_id=? ORDER BY sequence").all(id) as { content: string }[];
+    const link = (m: LocalMemory) => ({ id: m.id, title: m.title, review: m.review });
+    const replacement = memory.review.superseded_by ? this.get(memory.review.superseded_by) : null;
+    const predecessors = (this.db.query(`SELECT m.* FROM memories m JOIN memory_reviews r ON r.memory_id=m.id
+      WHERE m.repo=? AND m.state!='retracted' AND json_extract(r.content,'$.superseded_by')=? ORDER BY m.created_at,m.id`)
+      .all(memory.repo, id) as Record<string, any>[]).map(row => link(this.decode(row)));
+    const { cwd, approved, ...publicMemory } = memory;
+    return { memory: publicMemory, activity: rows.map(row => JSON.parse(row.content) as MemoryActivity), evolution: {
+      replacement: replacement && replacement.state !== "retracted" ? link(replacement) : null, predecessors,
+    } };
   }
   recordUsage(usage: ModelUsage) {
     this.db.query("INSERT INTO model_usage VALUES (?,?,?,?,?,?,?,?)").run(usage.recorded_at, usage.repo || "",
@@ -101,12 +148,20 @@ export class LocalStore {
       count(uncached_tokens) AS uncached_reported,count(output_tokens) AS output_reported
       FROM model_usage GROUP BY day,repo,model,purpose ORDER BY day DESC,repo,model,purpose`).all();
   }
-  update(id: string, values: Partial<Pick<LocalMemory, "state" | "reason" | "attempts" | "next_retry" | "remote_id" | "approved">>) {
+  update(id: string, values: Partial<Pick<LocalMemory, "state" | "reason" | "attempts" | "next_retry" | "remote_id" | "approved">>, kind: MemoryActivity["kind"] = "retry") {
     const allowed = ["state", "reason", "attempts", "next_retry", "remote_id", "approved"] as const;
     const keys = allowed.filter(k => k in values);
     if (!keys.length) return;
-    this.db.query(`UPDATE memories SET ${keys.map(k => `${k}=?`).join(",")} WHERE id=?`)
-      .run(...keys.map(k => k === "approved" && values[k] !== null ? JSON.stringify(values[k]) : values[k] as string | number | null), id);
+    this.db.transaction(() => {
+      const memory = this.get(id);
+      if (!memory) return;
+      this.db.query(`UPDATE memories SET ${keys.map(k => `${k}=?`).join(",")} WHERE id=?`)
+        .run(...keys.map(k => k === "approved" && values[k] !== null ? JSON.stringify(values[k]) : values[k] as string | number | null), id);
+      if (keys.some(key => JSON.stringify(memory[key]) !== JSON.stringify(values[key]))) {
+        this.recordActivity(id, { kind, status: values.state || memory.state, reason: values.reason ?? memory.reason,
+          attempts: values.attempts ?? memory.attempts, next_retry: "next_retry" in values ? values.next_retry : memory.next_retry });
+      }
+    })();
   }
   stats(): Record<string, number> {
     const out: Record<string, number> = Object.fromEntries(["pending_classification", "approved", "uploaded", "local_only", "retracted", "failed_retrying"].map(s => [s, 0]));
@@ -124,6 +179,13 @@ export class LocalStore {
       id: string; session_id: string; agent: string; cwd: string; event: string; content: string; blocked: number; created_at: number;
     }[];
   }
+  observerSessions(now = Date.now()) {
+    return this.db.query(`SELECT e.session_id,min(e.created_at) AS oldest FROM events e
+      LEFT JOIN metadata m ON m.key='observer_requested:' || e.session_id
+      GROUP BY e.session_id HAVING (min(e.created_at) <= ? OR max(CASE WHEN event='Stop' THEN 1 ELSE 0 END)=1)
+      AND COALESCE(CAST(m.value AS INTEGER),0) <= ? ORDER BY oldest LIMIT 5`)
+      .all(now - 300000, now - 120000) as { session_id: string; oldest: number }[];
+  }
   clearEvents(session: string, ids?: string[]) {
     if (ids) {
       const remove = this.db.query("DELETE FROM events WHERE session_id=? AND id=?");
@@ -137,7 +199,7 @@ export class LocalStore {
   }
   saveObserverContext(session: string, scope: string, messages: ModelMessage[], blocked: boolean, createdAt: number) {
     this.db.query("INSERT OR REPLACE INTO observer_context VALUES (?,?,?,?,?)")
-      .run(session, scope, JSON.stringify(messages), messages.length && blocked ? 1 : 0, createdAt);
+      .run(session, scope, JSON.stringify(messages), blocked ? 1 : 0, createdAt);
     this.db.exec("DELETE FROM observer_context WHERE created_at < (unixepoch()*1000 - 86400000)");
   }
   meta(key: string): string | null {

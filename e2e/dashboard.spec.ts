@@ -8,6 +8,9 @@ const localUrl = "http://127.0.0.1:37820";
 const output = join(import.meta.dirname, "../output/acceptance");
 const password = `A1!${randomBytes(24).toString("base64url")}`;
 
+// These workflows share the temporary team initialized by the first test.
+test.describe.configure({ mode: "serial" });
+
 test("team workflows, permissions, locale persistence and responsive layouts", async ({ page, request }) => {
   await mkdir(output, { recursive: true });
   const errors: string[] = [];
@@ -219,4 +222,95 @@ test("public bilingual guide, downloads and mobile topics", async ({ page, reque
   await expect(page.getByRole("heading", { name: "使用教程", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "返回工作空间", exact: true }).click();
   await expect(page.getByRole("heading", { name: "登录星记", exact: true })).toBeVisible();
+});
+
+test("local activity, review history, replacement navigation and mobile file checks", async ({ page, request }) => {
+  const ids: string[] = [];
+  for (const title of ["演变验收：原有决策", "演变验收：当前决策"]) {
+    const response = await request.post(`${localUrl}/api/local/memories`, {
+      headers: { Origin: localUrl }, data: { title, type: "decision", summary: "隔离测试中的项目决策。", facts: [], decisions: [], fixes: [], constraints: [], files: [] },
+    });
+    expect(response.status()).toBe(201);
+    ids.push((await response.json()).id);
+  }
+  await page.goto(localUrl);
+  const openOld = () => page.getByRole("heading", { name: "演变验收：原有决策", exact: true }).click();
+  await openOld();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("有效性").selectOption("needs_review");
+  await dialog.getByLabel("复核备注").fill("等待新需求确认。");
+  await dialog.getByRole("button", { name: "保存复核", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await openOld();
+  await dialog.getByLabel("有效性").selectOption("superseded");
+  await dialog.getByLabel("替代记忆 ID").fill(ids[1]);
+  await dialog.getByLabel("依据", { exact: true }).selectOption("verified");
+  await dialog.getByLabel("复核备注").fill("新需求已经确认。");
+  await dialog.getByRole("button", { name: "保存复核", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await page.reload();
+  await openOld();
+  await dialog.getByRole("tab", { name: "记忆详情", exact: true }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(dialog.getByRole("tab", { name: "处理时间线", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByText("等待新需求确认。", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("新需求已经确认。", { exact: true })).toBeVisible();
+  await page.screenshot({ path: join(output, "local-activity-desktop-zh.png"), fullPage: true });
+  await dialog.getByRole("tab", { name: "复核与演变", exact: true }).click();
+  await dialog.getByRole("button", { name: "检查文件变化", exact: true }).click();
+  await expect(dialog.getByRole("status")).toContainText("无法判断");
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+  await page.screenshot({ path: join(output, "local-evolution-mobile-zh.png"), fullPage: true });
+  await dialog.getByRole("button", { name: `演变验收：当前决策 ${ids[1]}`, exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: "演变验收：当前决策", exact: true })).toBeVisible();
+  await dialog.getByRole("tab", { name: "复核与演变", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: `演变验收：原有决策 ${ids[0]}`, exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.getByLabel("语言").selectOption("en-US");
+  await openOld();
+  await dialog.getByRole("tab", { name: "Activity", exact: true }).click();
+  await expect(dialog.locator(".review-snapshot").first()).toContainText("Needs review");
+  await expect(dialog.locator(".review-snapshot").last()).toContainText("Superseded");
+  await expect(dialog.locator(".activity-list>li").filter({ hasText: "Review" })).toHaveCount(2);
+});
+
+test("team review history and replacement navigation", async ({ page }) => {
+  await page.goto(teamUrl);
+  await page.getByLabel("邮箱", { exact: true }).fill("test-admin@example.test");
+  await page.getByLabel("密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "项目记忆", exact: true })).toBeVisible();
+  const device = await page.request.post(`${teamUrl}/api/devices`, { headers: { Origin: teamUrl }, data: { name: "演变验收设备" } });
+  const key = (await device.json()).key;
+  const uploaded = await page.request.post(`${teamUrl}/v1/team/memories/batch`, {
+    headers: { Authorization: `Bearer ${key}` }, data: { memories: ["团队演变：旧决策", "团队演变：新决策"].map(title => ({
+      client_memory_id: crypto.randomUUID(), title, type: "decision", summary: "隔离测试中的团队项目决策。",
+      facts: [], decisions: [], fixes: [], constraints: [], files: [], repo: "github.com/starmem-fixture/app",
+      branch: "main", commit: "", agent: "codex", created_at: Date.now(), policy_version: 1,
+    })) },
+  });
+  expect(uploaded.status()).toBe(200);
+  const ids = (await uploaded.json()).results.map((m: any) => m.id);
+  await page.reload();
+  await page.getByRole("heading", { name: "团队演变：旧决策", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("有效性").selectOption("superseded");
+  await dialog.getByLabel("替代记忆 ID").fill(ids[1]);
+  await dialog.getByLabel("复核备注").fill("团队已确认新决策。");
+  await dialog.getByRole("button", { name: "保存复核", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await page.getByRole("heading", { name: "团队演变：旧决策", exact: true }).click();
+  await dialog.getByRole("tab", { name: "处理时间线", exact: true }).click();
+  await expect(dialog.getByText("团队已确认新决策。", { exact: true })).toBeVisible();
+  await page.screenshot({ path: join(output, "team-review-history-desktop-zh.png"), fullPage: true });
+  await dialog.getByRole("tab", { name: "复核与演变", exact: true }).click();
+  await dialog.getByRole("button", { name: `团队演变：新决策 ${ids[1]}`, exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: "团队演变：新决策", exact: true })).toBeVisible();
+  await dialog.getByRole("tab", { name: "复核与演变", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: `团队演变：旧决策 ${ids[0]}`, exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "检查文件变化", exact: true })).toHaveCount(0);
 });

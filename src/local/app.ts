@@ -12,6 +12,7 @@ import { mountUi, securityHeaders } from "../web.ts";
 import { createHash } from "node:crypto";
 import { recallLocal } from "./recall.ts";
 import { recallContextSchema } from "../shared/types.ts";
+import { checkMemoryFiles } from "./freshness.ts";
 
 export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
   const app = new Hono();
@@ -41,8 +42,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
           if (store.meta("locale_sync_pending") === pendingLocale) store.setMeta("locale_sync_pending", "");
         } catch { /* Keep the local preference and synchronize once the team is reachable. */ }
       }
-      const sessions = store.db.query(`SELECT session_id,min(created_at) AS oldest FROM events GROUP BY session_id
-        HAVING min(created_at) < ? OR max(CASE WHEN event='Stop' THEN 1 ELSE 0 END)=1 LIMIT 5`).all(Date.now() - 15000) as { session_id: string; oldest: number }[];
+      const sessions = store.observerSessions();
       const retryAt = Number(store.meta("observer_retry_at") || "0");
       if (retryAt <= Date.now()) {
         for (const session of sessions) {
@@ -97,6 +97,14 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     const offset = z.coerce.number().int().min(0).max(100000).parse(c.req.query("offset") || "0");
     const memories = store.list({ q, state, offset, queue: c.req.query("queue") === "1", limit: 50 }).map(({ approved, cwd, ...memory }) => memory);
     return c.json({ memories, more: memories.length === 50 });
+  });
+  app.get("/api/local/memories/:id/activity", c => c.json(store.activity(z.uuid().parse(c.req.param("id")))));
+  app.post("/api/local/memories/:id/check-files", c => {
+    const memory = store.get(z.uuid().parse(c.req.param("id")));
+    if (!memory || memory.state === "retracted") throw new AppError("not_found", 404);
+    const result = checkMemoryFiles(memory);
+    store.recordActivity(memory.id, { kind: "freshness", status: result.status, reason: "", files: result.files, created_at: result.checked_at });
+    return c.json(result);
   });
   app.get("/api/local/handoff", async c => {
     const context = gitContext(cwd);

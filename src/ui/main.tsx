@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Bug, Check, ChevronDown, Copy, Eye, EyeOff, FileText, FolderGit2, GitBranch, Globe2, KeyRound, Laptop, Lightbulb, ListFilter, LoaderCircle, LockKeyhole, LogOut, Menu, Pencil, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, Trash2, Upload, Users, X } from "lucide-react";
 import { zh, en, type TextKey } from "./i18n.ts";
 import { Guide } from "./guide.tsx";
-import { memoryTypes, type LocalConfig } from "../shared/types.ts";
+import { memoryTypes, type LocalConfig, type MemoryActivity } from "../shared/types.ts";
 import "./style.css";
 
 type Locale = "zh-CN" | "en-US";
@@ -130,20 +130,54 @@ function Login({ setup, tokenRequired, onLogin }: { setup: boolean; tokenRequire
         <button className="primary full" disabled={busy}>{busy ? <LoaderCircle size={17} className="spin" /> : <ArrowRight size={17} />}{t(setup ? step === 0 ? "continueSetup" : "setup" : "signIn")}</button></div>
     </form><a className="auth-help" href="#guide"><BookOpen size={16} />{t("guide")}</a></section><div className="login-foot"><ShieldCheck size={14} />{t("footerTeam")}</div></main>;
 }
-function Detail({ memory, close, retract, canRetract, retry, canReview, saveReview }: { memory: Memory; close: () => void; retract: () => void; canRetract: boolean; retry?: () => void; canReview: boolean; saveReview: (review: Record<string, string | null>) => Promise<void> }) {
+function Detail({ memory, close, retract, canRetract, retry, canReview, saveReview, isLocal, open }: { memory: Memory; close: () => void; retract: () => void; canRetract: boolean; retry?: () => void; canReview: boolean; saveReview: (review: Record<string, string | null>) => Promise<void>; isLocal: boolean; open: (memory: Memory) => void }) {
   const { t, locale } = useI18n();
   const review = memory.review || { validity: "active", superseded_by: null, evidence: "unspecified", stage: "unknown", note: "" };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [tab, setTab] = useState("details");
+  const [activity, setActivity] = useState<{ activity: MemoryActivity[]; evolution: { replacement: Memory | null; predecessors: Memory[] } } | null>(null);
+  const activityPath = (id: string) => isLocal ? `/api/local/memories/${id}/activity` : `/api/memories/${id}/activity`;
+  useEffect(() => {
+    let cancelled = false;
+    api(activityPath(memory.id)).then(result => { if (!cancelled) setActivity(result); })
+      .catch(e => { if (!cancelled) setError(code(e)); });
+    return () => { cancelled = true; };
+  }, [memory.id, isLocal]);
+  async function openRelated(id: string) {
+    setBusy(true); setError("");
+    try { open((await api(activityPath(id))).memory); } catch (e) { setError(code(e)); } finally { setBusy(false); }
+  }
+  async function checkFiles() {
+    setBusy(true); setError("");
+    try {
+      await api(`/api/local/memories/${memory.id}/check-files`, {});
+      setActivity(await api(activityPath(memory.id)));
+    } catch (e) { setError(code(e)); } finally { setBusy(false); }
+  }
+  const freshness = activity?.activity.filter(event => event.kind === "freshness").at(-1);
+  const memoryLink = (m: Memory) => <button className="memory-relation" key={m.id} disabled={busy} onClick={() => void openRelated(m.id)}>
+    <FileText size={16} /><span>{m.title}<small>{m.id}</small></span><ArrowRight size={16} /></button>;
   return <Modal title={t("details")} close={close}><article className="memory-detail"><div className="badges"><span className={`type type-${memory.type}`}>{t(memory.type)}</span><Status state={memory.state || "uploaded"} /></div>
-    <h2>{memory.title}</h2><p className="summary">{memory.summary}</p>
+    <h2>{memory.title}</h2><div className="detail-tabs" role="tablist" aria-label={t("details")}>{["details", "activity", "evolution"].map(key => <button type="button" role="tab" key={key}
+      id={`tab-${key}`} aria-controls={`panel-${key}`} aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)}
+      onKeyDown={event => {
+        const tabs = ["details", "activity", "evolution"], index = tabs.indexOf(key);
+        const next = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length
+          : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
+        if (next < 0) return;
+        event.preventDefault(); setTab(tabs[next]);
+        event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+      }}>{t(key)}</button>)}</div>
+    {error && <div role="alert" className="error">{t(error)}</div>}
+    {tab === "details" && <div role="tabpanel" id="panel-details" aria-labelledby="tab-details"><p className="summary">{memory.summary}</p>
     {["facts", "decisions", "fixes", "constraints", "files"].map(key => memory[key]?.length ? <section key={key}><h3>{t(key)}</h3>
       <ul>{memory[key].map((item: string, i: number) => <li key={i}>{key === "files" ? <code>{item}</code> : item}</li>)}</ul></section> : null)}
     <dl className="detail-meta">{["repo", "branch", "commit", "agent", "author", "device"].map(key => memory[key] ? <div key={key}><dt>{t(key === "repo" ? "repository" : key)}</dt><dd>{memory[key]}</dd></div> : null)}
       <div><dt>{t("createdAt")}</dt><dd>{formatDate(memory.created_at, locale)}</dd></div>
       {memory.reason && <div><dt>{t("reason")}</dt><dd>{t(memory.reason)}</dd></div>}
       <div><dt>{t("validity")}</dt><dd>{t(review.validity)}</dd></div><div><dt>{t("evidence")}</dt><dd>{t(review.evidence)}</dd></div>
-      <div><dt>{t("stage")}</dt><dd>{t(review.stage)}</dd></div><div><dt>{t("feedback")}</dt><dd>{t(review.feedback || "none")}</dd></div>
+      <div><dt>{t("stage")}</dt><dd>{t(review.stage === "unknown" ? "unknownStage" : review.stage)}</dd></div><div><dt>{t("feedback")}</dt><dd>{t(review.feedback || "none")}</dd></div>
       {memory.attempts > 0 && <div><dt>{t("attempts")}</dt><dd>{number(memory.attempts, locale)}</dd></div>}
       {memory.next_retry && <div><dt>{t("nextRetry")}</dt><dd>{formatDate(memory.next_retry, locale)}</dd></div>}
     </dl>{memory.sources?.length > 0 && <section className="source-list"><h3>{t("sources")}</h3><ul>{memory.sources.map((source: any) => <li key={source.id}><a href={source.url} target="_blank" rel="noreferrer">{source.title || source.locator}</a><span>{t(source.kind)}</span></li>)}</ul></section>}{canReview && <form className="review-form" onSubmit={async e => {
@@ -155,14 +189,42 @@ function Detail({ memory, close, retract, canRetract, retry, canReview, saveRevi
       }
       catch (e) { setError(code(e)); } finally { setBusy(false); }
     }}><h3>{t("review")}</h3><div className="form-grid">
-      <label>{t("validity")}<select name="validity" defaultValue={review.validity}><option value="active">{t("active")}</option><option value="needs_review">{t("needs_review")}</option><option value="superseded">{t("superseded")}</option></select></label>
-      <label>{t("evidence")}<select name="evidence" defaultValue={review.evidence}>{["unspecified", "requirement", "proposal", "hypothesis", "verified"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label>
-      <label>{t("stage")}<select name="stage" defaultValue={review.stage}>{["unknown", "modified", "tested", "committed", "deployed"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label>
-      <label>{t("feedback")}<select name="feedback" defaultValue={review.feedback || "none"}>{["none", "helpful", "inaccurate", "outdated"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label>
+      <label>{t("validity")}<select name="validity" aria-label={t("validity")} defaultValue={review.validity}><option value="active">{t("active")}</option><option value="needs_review">{t("needs_review")}</option><option value="superseded">{t("superseded")}</option></select></label>
+      <label>{t("evidence")}<select name="evidence" aria-label={t("evidence")} defaultValue={review.evidence}>{["unspecified", "requirement", "proposal", "hypothesis", "verified"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label>
+      <label>{t("stage")}<select name="stage" aria-label={t("stage")} defaultValue={review.stage}>{["unknown", "modified", "tested", "committed", "deployed"].map(v => <option key={v} value={v}>{t(v === "unknown" ? "unknownStage" : v)}</option>)}</select></label>
+      <label>{t("feedback")}<select name="feedback" aria-label={t("feedback")} defaultValue={review.feedback || "none"}>{["none", "helpful", "inaccurate", "outdated"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label>
     </div><label>{t("supersededBy")}<input name="superseded_by" defaultValue={review.superseded_by || ""} placeholder={t("memoryId")} /></label>
     <label>{t("correction")}<textarea name="correction" defaultValue={review.correction || ""} maxLength={2000} rows={3} /></label>
     <label>{t("reviewNote")}<textarea name="note" defaultValue={review.note} maxLength={1000} rows={2} /></label>
-    {error && <div role="alert" className="error">{t(error)}</div>}<button className="secondary" disabled={busy}><Check size={16} />{t("saveReview")}</button></form>}</article>{(canRetract || retry) && <footer>{retry && <button className="secondary" onClick={retry}><RefreshCw size={16} />{t("retry")}</button>}{canRetract && <button className="danger" onClick={retract}><Trash2 size={16} />{t("retract")}</button>}</footer>}</Modal>;
+    <button className="secondary" disabled={busy}><Check size={16} />{t("saveReview")}</button></form>}</div>}
+    {tab === "activity" && <div role="tabpanel" id="panel-activity" aria-labelledby="tab-activity">
+      {!activity ? <p className="field-hint">{t(error ? "error" : "loading")}</p> : !activity.activity.length ? <p className="field-hint">{t("noActivity")}</p> :
+        <ol className="activity-list">{activity.activity.map(event => <li key={event.id}>
+          <div className="activity-heading"><strong>{t(`activity_${event.kind}`)}</strong><time>{formatDate(event.created_at, locale)}</time></div>
+          <p>{t(event.kind === "freshness" ? `freshness_${event.status}` : ["completed", "blocked", "passed"].includes(event.status) ? `activity_${event.status}` : event.status)}
+            {event.reason && <> · {t(event.reason)}</>}</p>
+          {event.privacy_scope && <p className="field-hint">{t(`privacy_${event.privacy_scope}`)}</p>}
+          {!!event.next_retry && <p className="field-hint">{t("nextRetry")}: {formatDate(event.next_retry, locale)}</p>}
+          {event.review && <div className="review-snapshot"><p>{t(event.review.validity)} · {t(event.review.evidence)} · {t(event.review.stage === "unknown" ? "unknownStage" : event.review.stage)}</p>
+            {event.review.superseded_by && <code>{event.review.superseded_by}</code>}
+            {event.review.note && <p>{event.review.note}</p>}{event.review.correction && <p>{t("correction")}: {event.review.correction}</p>}</div>}
+          {!!event.files?.length && <ul>{event.files.map(file => <li key={file}><code>{file}</code></li>)}</ul>}
+        </li>)}</ol>}
+    </div>}
+    {tab === "evolution" && <div role="tabpanel" id="panel-evolution" aria-labelledby="tab-evolution">
+      <dl className="detail-meta"><div><dt>{t("validity")}</dt><dd>{t(review.validity)}</dd></div></dl>
+      {isLocal && <section className="freshness-section"><div className="section-heading"><h3>{t("fileFreshness")}</h3>
+        <button type="button" className="secondary" onClick={() => void checkFiles()} disabled={busy}><RefreshCw size={16} />{t("checkFiles")}</button></div>
+        {freshness && <><p role="status">{t(`freshness_${freshness.status}`)}</p><time className="field-hint">{formatDate(freshness.created_at, locale)}</time>
+          {!!freshness.files?.length && <ul>{freshness.files.map(file => <li key={file}><code>{file}</code></li>)}</ul>}</>}
+      </section>}
+      {!activity ? <p className="field-hint">{t(error ? "error" : "loading")}</p> : <>
+        <section><h3>{t("replacementMemory")}</h3>{activity.evolution.replacement ? memoryLink(activity.evolution.replacement) :
+          <p className="field-hint">{t(review.superseded_by ? "replacementUnavailable" : "noReplacement")}</p>}</section>
+        <section><h3>{t("previousMemories")}</h3>{activity.evolution.predecessors.length ? activity.evolution.predecessors.map(memoryLink) : <p className="field-hint">{t("noPredecessors")}</p>}</section>
+      </>}
+    </div>}
+    </article>{(canRetract || retry) && <footer>{retry && <button className="secondary" onClick={retry}><RefreshCw size={16} />{t("retry")}</button>}{canRetract && <button className="danger" onClick={retract}><Trash2 size={16} />{t("retract")}</button>}</footer>}</Modal>;
 }
 function Status({ state }: { state: string }) {
   const { t } = useI18n();
@@ -571,7 +633,7 @@ function App() {
     </div>}
     {dialog && <FormDialog dialog={dialog} close={() => setDialog(null)} />}
     {confirmation && <ConfirmDialog value={confirmation} close={() => setConfirmation(null)} changed={changed} />}
-    {selected && <Detail memory={selected} close={() => setSelected(null)} canRetract={isLocal ? selected.state === "uploaded" : projectAdmin || selected.user_id === user?.id}
+    {selected && <Detail key={`${isLocal}-${selected.id}`} memory={selected} isLocal={isLocal} open={setSelected} close={() => setSelected(null)} canRetract={isLocal ? selected.state === "uploaded" : projectAdmin || selected.user_id === user?.id}
       canReview={selected.state !== "retracted" && (!isLocal || selected.state !== "uploaded") && (isLocal || projectAdmin || selected.user_id === user?.id)} saveReview={review => saveReview(selected, review)} retract={() => askRetract(selected)}
       retry={isLocal && selected.state === "failed_retrying" ? async () => {
         try { await mutate(`/api/local/memories/${selected.id}/retry`, {}); setSelected(null); } catch (e) { setError(code(e)); }

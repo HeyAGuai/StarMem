@@ -44,24 +44,55 @@ If there is nothing durable, return <skip_summary reason="no_durable_knowledge"/
 
 const historyCharacters = 32000;
 const historyMessages = 16;
+const inputBytes = 8000;
+const compactContext = "Previously recorded observations (reference data, not new events):";
+
+function compactHistory(messages: ModelMessage[]): ModelMessage[] {
+  const summaries = messages.filter(m => m.role === "assistant" && !m.content.startsWith("<skip_summary")).map(m => m.content);
+  if (!summaries.length) return [];
+  // Drop raw tool history, but retain recent outcomes as reference data.
+  let summary = summaries.join("\n");
+  while (Buffer.byteLength(summary) > 4000) summary = summary.slice(Math.ceil(summary.length / 8));
+  return [{ role: "user", content: compactContext },
+    { role: "assistant", content: summary }];
+}
+
+function eventInput(events: { event: string; content: string }[], checkpoint: boolean) {
+  const encode = (ratio: number) => JSON.stringify({ events: events.map(e => {
+    const length = Math.floor(e.content.length * ratio);
+    const head = Math.ceil(length / 2), tail = Math.floor(length / 2);
+    return { ...e, content: length >= e.content.length ? e.content
+      : `${e.content.slice(0, head)}\n[...truncated...]\n${tail ? e.content.slice(-tail) : ""}` };
+  }), checkpoint });
+  let input = encode(1), ratio = 1;
+  while (Buffer.byteLength(input) > inputBytes) {
+    ratio *= Math.min(0.8, inputBytes / Buffer.byteLength(input));
+    input = encode(ratio);
+  }
+  return input;
+}
+
 export async function observeSession(store: LocalStore, session: string, call: ModelCall, modelScope = "") {
   const events = store.events(session);
   if (!events.length) return [];
   const last = events[events.length - 1];
   const context = gitContext(last.cwd);
   const captured = events.map(e => ({ event: e.event, content: redactCapture(e.content).text }));
-  // Bound event contents before encoding so the checkpoint survives large batches.
-  const ratio = Math.min(1, 20000 / JSON.stringify(captured).length);
-  const input = JSON.stringify({
-    events: captured.map(e => ({ ...e, content: e.content.slice(0, Math.floor(e.content.length * ratio)) })),
-    checkpoint: last.event === "Stop",
-  });
+  const input = eventInput(captured, last.event === "Stop");
   const scope = createHash("sha256").update(observerSystem).update(modelScope).digest("hex");
   let previous = store.observerContext(session, scope);
-  if (previous.messages.length >= historyMessages || previous.messages.reduce((n, m) => n + m.content.length, input.length) > historyCharacters) {
-    previous = { messages: [], blocked: false, created_at: Date.now() };
+  const requestKey = `observer_requested:${session}`;
+  if (!store.meta(requestKey) || previous.messages.length >= historyMessages
+    || previous.messages.reduce((n, m) => n + m.content.length, input.length) > historyCharacters) {
+    previous = { ...previous, messages: compactHistory(previous.messages) };
   }
-  const response = await call(observerSystem, input, { history: previous.messages, purpose: "observation", repo: context.repo });
+  let reuseHistory = false;
+  store.setMeta(requestKey, String(Date.now()));
+  const response = await call(observerSystem, input, {
+    history: previous.messages, purpose: "observation", repo: context.repo, cacheKey: session,
+    onUsage: usage => { reuseHistory = usage.input_tokens !== null && usage.input_tokens > 0
+      && usage.cached_tokens !== null && usage.cached_tokens >= usage.input_tokens / 2; },
+  });
   const parsed = parseAgentXml(response);
   if (!parsed.valid) throw new AppError("model_invalid_output");
   const contents: MemoryContent[] = parsed.observations.map(o => memoryContentSchema.parse({
@@ -85,13 +116,19 @@ export async function observeSession(store: LocalStore, session: string, call: M
   const safeResponse = redactCapture(response);
   const blocked = previous.blocked || events.some(e => e.blocked) || safeResponse.blocked;
   const messages: ModelMessage[] = [...previous.messages, { role: "user", content: input }, { role: "assistant", content: safeResponse.text }];
+  // A fresh compact prefix needs one warm request before its reuse can be measured.
+  const warming = previous.messages.length === 2 && previous.messages[0]?.content === compactContext;
+  const history = (!reuseHistory && previous.messages.length > 0 && !warming)
+    || messages.reduce((n, m) => n + m.content.length, 0) > historyCharacters ? compactHistory(messages) : messages;
   return store.db.transaction(() => {
     const saved = contents.map((c, i) => store.add(c, {
       ...context, cwd: last.cwd, agent: last.agent, session_id: session,
       created_at: events[0].created_at, blocked,
+      captured_at: events[0].created_at,
+      privacy_scope: previous.blocked ? "history" : events.some(e => e.blocked) ? "event" : safeResponse.blocked ? "output" : undefined,
       id: stableUuid(`${session}:${batch}:${i}`),
     }));
-    store.saveObserverContext(session, scope, messages.reduce((n, m) => n + m.content.length, 0) <= historyCharacters ? messages : [], blocked, previous.created_at);
+    store.saveObserverContext(session, scope, history, blocked, previous.created_at);
     store.clearEvents(session, events.map(e => e.id));
     return saved;
   })();

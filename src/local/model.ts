@@ -3,6 +3,7 @@ import type { LocalConfig, MemoryContent, ProjectPolicy } from "../shared/types.
 import { memoryContentSchema } from "../shared/types.ts";
 import { privacyReason } from "../shared/privacy.ts";
 import { AppError } from "../shared/errors.ts";
+import { createHash } from "node:crypto";
 
 function hostModelConfig(config: LocalConfig) {
   const baseUrl = process.env.STARMEM_HOST_MODEL_BASE_URL || process.env.OPENAI_BASE_URL || config.model.base_url;
@@ -36,6 +37,7 @@ export interface ModelUsage {
 }
 export type ModelCall = (system: string, input: string, options?: {
   history?: ModelMessage[]; purpose?: ModelUsage["purpose"]; repo?: string;
+  cacheKey?: string; onUsage?: (usage: ModelUsage) => void;
 }) => Promise<string>;
 
 export function modelCaller(config: LocalConfig, key: string, request: typeof fetch = fetch, onUsage?: (usage: ModelUsage) => void): ModelCall {
@@ -43,6 +45,9 @@ export function modelCaller(config: LocalConfig, key: string, request: typeof fe
     const resolved = config.model.source === "auto" ? hostModelConfig(config) : { config, key };
     if (!resolved.key || !resolved.config.model.model) throw new AppError("model_not_configured");
     const { model, base_url, api, reasoning } = resolved.config.model;
+    const cacheKey = `starmem-${createHash("sha256").update(JSON.stringify([
+      base_url, api, model, reasoning, system, options.repo || "", options.purpose || "observation", options.cacheKey || "",
+    ])).digest("hex").slice(0, 48)}`;
     const messages: ModelMessage[] = [...(options.history || []), { role: "user", content: input }];
     const body = api === "responses" ? {
       model, instructions: system, input: messages, store: false, max_output_tokens: 4000,
@@ -55,8 +60,8 @@ export function modelCaller(config: LocalConfig, key: string, request: typeof fe
     let response: Response;
     try {
       response = await request(`${base_url.replace(/\/$/, "")}/${api === "responses" ? "responses" : "chat/completions"}`, {
-        method: "POST", headers: { Authorization: `Bearer ${resolved.key}`, "Content-Type": "application/json" },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(45000),
+        method: "POST", headers: { Authorization: `Bearer ${resolved.key}`, "Content-Type": "application/json", session_id: cacheKey },
+        body: JSON.stringify({ ...body, prompt_cache_key: cacheKey }), signal: AbortSignal.timeout(45000),
       });
     } catch {
       throw new AppError("model_unavailable");
@@ -69,12 +74,14 @@ export function modelCaller(config: LocalConfig, key: string, request: typeof fe
     const inputTokens = tokens(api === "responses" ? usage?.input_tokens : usage?.prompt_tokens);
     const cached = tokens(api === "responses" ? usage?.input_tokens_details?.cached_tokens : usage?.prompt_tokens_details?.cached_tokens);
     const cachedTokens = cached !== null && inputTokens !== null && cached > inputTokens ? null : cached;
-    onUsage?.({
+    const record: ModelUsage = {
       model, repo: options.repo || "",
       purpose: options.purpose || "observation", input_tokens: inputTokens, cached_tokens: cachedTokens,
       uncached_tokens: inputTokens !== null && cachedTokens !== null ? inputTokens - cachedTokens : null,
       output_tokens: tokens(api === "responses" ? usage?.output_tokens : usage?.completion_tokens), recorded_at: Date.now(),
-    });
+    };
+    onUsage?.(record);
+    options.onUsage?.(record);
     const text = api === "responses"
       ? (data.output ?? []).filter((o: any) => o.type === "message").flatMap((o: any) => o.content ?? [])
         .filter((c: any) => c.type === "output_text").map((c: any) => c.text).join("")

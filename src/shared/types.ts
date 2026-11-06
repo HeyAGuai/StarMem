@@ -39,6 +39,18 @@ export const memoryReviewSchema = z.object({
 }).strict().refine(v => (v.validity === "superseded") === (v.superseded_by !== null), { message: "invalid_replacement" });
 export type MemoryReview = z.infer<typeof memoryReviewSchema> & { reviewed_at: number | null; verified_at: number | null };
 export const defaultReview: MemoryReview = { ...memoryReviewSchema.parse({}), reviewed_at: null, verified_at: null };
+export interface MemoryActivity {
+  id: string;
+  kind: "capture" | "summary" | "privacy" | "eligibility" | "classification" | "upload" | "retry" | "retraction" | "review" | "freshness";
+  status: string;
+  reason: string;
+  created_at: number;
+  privacy_scope?: "event" | "history" | "output" | "content";
+  next_retry?: number | null;
+  attempts?: number;
+  review?: MemoryReview;
+  files?: string[];
+}
 export const recallContextSchema = z.object({
   q: z.string().max(200).default(""),
   files: z.array(z.string().max(300)).max(20).default([]),
