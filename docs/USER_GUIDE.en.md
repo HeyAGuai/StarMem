@@ -94,6 +94,23 @@ and `plugin/hooks/`. Automatic collection also needs Hooks, the local service an
 a model. Check your client's version and supported plugin format before installing.
 Enable only one of StarMem or Claude-Mem collection in the same Agent.
 
+You can give the following request to an AI to help configure StarMem MCP, Hooks
+and the summary model on this computer:
+
+```text
+Please deploy and configure StarMem's cloud service and the local service, session Hooks, read-only MCP and summary model on this computer.
+
+StarMem's GitHub source repository is https://github.com/shibiao97/StarMem.git. This is the code repository (private; use only my existing GitHub access), not the team server URL. First inspect README.md and docs/DEPLOYMENT.md and follow the project's deployment procedure. Before deploying, verify the current live version and create a database backup. Preserve the server's .env, .starmem, backups and database volume; do not run destructive data-removal commands. Continue only if secure SSH access is already available in this environment. Do not ask me to send SSH passwords, private keys, tokens or other credentials in chat. If secure server access is unavailable, stop and tell me what I need to do locally.
+
+Set the team server address to: xxx. Here xxx means the HTTPS root URL of the StarMem cloud team service, for example https://agent.starai.chat. It is not the GitHub source repository, a Git project origin, or the local address http://127.0.0.1:37720. If xxx is still a placeholder or the URL is unclear, ask me for the real address first.
+
+After verifying the cloud deployment, install or update StarMem locally from that GitHub repository. Check the current Agent's supported MCP and Hooks format. Back up any existing config before editing, change only StarMem-related entries, and do not enable StarMem and Claude-Mem collection together.
+
+Guide me to open the local StarMem dashboard at http://127.0.0.1:37720 and enter the team URL and device key in Settings, then select a summary model source. If the local service has no independently callable model API, explain that a subscription session is not an API credential and have me enter the model API URL, model name, API type and API key directly in local Settings. Do not ask me to send device or API keys in chat. Never put secrets in MCP config, commands, logs or the team server; keep them in local settings only.
+
+Then configure StarMem MCP and required Hooks for this repository using the client's supported format. Ensure MCP runs in the target repository directory. After restarting the Agent, verify project_search, project_brief and project_handoff, and explain how to confirm a new session creates a local summary and reaches the upload queue. Stop and let me handle any login or secret-entry step in the local UI.
+```
+
 Event contracts and simulated pipelines have passed tests. Real Claude/Codex
 client installation remains unverified. This is not a verified one-command installer.
 

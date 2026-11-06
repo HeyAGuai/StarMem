@@ -79,6 +79,22 @@ Bun 必须在客户端 PATH 中，MCP 进程应在目标 Git 仓库目录运行�
 自动摘要采集还需要 Hooks、本机服务和模型。安装方式需核对客户端版本。
 同一个 Agent 只启用 StarMem 或 Claude-Mem 其中一个采集插件。
 
+可以把下面这段要求交给 AI，协助检查并配置当前电脑的 StarMem MCP、Hooks 和摘要模型：
+
+```text
+请帮我部署并配置 StarMem 的云端服务和这台电脑上的本机服务、会话 Hooks、只读 MCP 与摘要模型。
+
+StarMem GitHub 源码仓库是 https://github.com/shibiao97/StarMem.git，这是代码仓库地址（私有仓库，需要我已有的 GitHub 访问权限），不是团队服务器地址。请先检查仓库中的 README.md 和 docs/DEPLOYMENT.md，按项目现有方式部署云端服务。部署前核对当前线上版本并执行数据库备份；保留服务器 .env、.starmem、backups 和数据库卷，不运行会删除数据的命令。只有在当前环境已有安全可用的 SSH 访问方式时才继续；不要让我在聊天中发送 SSH 密码、私钥、Token 或其他凭证。若无法安全访问服务器，先停下并告诉我需要我在本机完成哪一步。
+
+团队服务器地址填写：xxx。这里的 xxx 是 StarMem 团队云端服务的 HTTPS 根地址，例如 https://agent.starai.chat；不是 GitHub 源码仓库地址、Git 项目 origin，也不是本机地址 http://127.0.0.1:37720。若 xxx 仍是占位符或地址不明确，请先问我实际地址。
+
+云端部署验收后，再从上述 GitHub 仓库在本机安装/更新 StarMem，检查当前 Agent 支持的 MCP 与 Hooks 格式。修改配置前备份原文件，只改 StarMem 所需内容；同一个 Agent 不要同时启用 StarMem 和 Claude-Mem 的采集插件。
+
+请引导我打开本机 StarMem 看板 http://127.0.0.1:37720，在「设置」中配置团队服务器地址和设备密钥，并选择摘要模型来源。若本机服务没有可独立调用的模型 API，请说明订阅会话不能代替 API，并让我直接在本机设置界面输入模型 API 地址、模型名称、接口类型和 API key。不要让我把设备密钥或 API key 发到聊天中；不要将密钥写入 MCP 配置、命令、日志或团队服务器，只保存在本机设置中。
+
+完成后，在当前仓库按客户端支持的格式配置 StarMem MCP 和所需 Hooks，确保 MCP 在目标仓库目录运行；重启 Agent 后核验 project_search、project_brief、project_handoff 可用，并说明如何验证新会话能生成本机摘要及进入上传队列。遇到需要登录或输入密钥的步骤时停下来让我在本机界面操作。
+```
+
 目前事件契约与模拟流水线已通过测试，真实 Claude/Codex 客户端安装尚未验收。
 通用示例不是已验证的一键安装命令。
 
