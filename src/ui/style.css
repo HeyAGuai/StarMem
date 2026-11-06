@@ -188,6 +188,11 @@ td small { display: block; margin-top: 5px; color: #687585; max-width: 280px; ov
 .detail-meta>div { display: grid; grid-template-columns: 85px minmax(0,1fr); gap: 14px; padding: 6px 0; }
 .detail-meta dt { color: #6a7888; }
 .detail-meta dd { margin: 0; overflow-wrap: anywhere; color: #465c72; }
+.source-list { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 22px; }
+.source-list h3 { color: #435870; font-size: 13px; }
+.source-list ul { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
+.source-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
+.source-list li span { color: #7b8793; flex-shrink: 0; }
 .key-output { display: flex; align-items: center; gap: 7px; }
 .key-output input { font-family: monospace; }
 .pagination { padding: 20px 0; display: flex; justify-content: flex-end; gap: 10px; }

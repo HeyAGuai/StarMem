@@ -21,6 +21,7 @@ const messages: Record<string, [string, string]> = {
   invalid_origin: ["请求来源不受信任", "Untrusted request origin"],
   internal_error: ["服务暂时不可用", "Service temporarily unavailable"],
   retracted: ["该记忆已被撤回或删除", "This memory was retracted or deleted"],
+  git_integration_unavailable: ["Git 平台暂时无法访问", "The Git provider is temporarily unavailable"],
 };
 
 export function errorMessage(code: string, language: string) {

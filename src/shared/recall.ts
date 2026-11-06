@@ -38,6 +38,8 @@ export function rankReferences<T extends Reference>(memories: T[], context: Reca
     if (contextFiles.some(file => memory.files.includes(file))) { score += 15; reasons.push("current_file"); }
     if (branch && memory.branch === branch) { score += 2; reasons.push("current_branch"); }
     if (memory.review?.evidence === "verified") { score += 2; reasons.push("verified_reference"); }
+    if (memory.review?.feedback === "helpful") { score += 2; reasons.push("helpful_reference"); }
+    if (memory.review?.feedback === "inaccurate" || memory.review?.feedback === "outdated") score -= 5;
     return { ...memory, review: memory.review || defaultReview, score, match_reasons: [...new Set(reasons)] };
   }).filter((m): m is NonNullable<typeof m> => m !== null)
     .sort((a, b) => b.score - a.score || b.created_at - a.created_at || a.id.localeCompare(b.id));

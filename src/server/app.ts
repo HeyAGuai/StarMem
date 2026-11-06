@@ -10,6 +10,8 @@ import { buildBrief, rankReferences } from "../shared/recall.ts";
 import { mountMcp } from "./mcp.ts";
 import { mountUi, securityHeaders } from "../web.ts";
 import { publicOrigin } from "./origin.ts";
+import { gitCommitUrl, gitFileUrl } from "../shared/git.ts";
+import { fetchCommit, gitIntegration } from "./git.ts";
 
 const accountSchema = z.object({ email: z.email().max(200).transform(v => v.toLowerCase()), name: z.string().min(1).max(80), password: z.string().min(12).max(128) });
 const idSchema = z.uuid();
@@ -18,6 +20,55 @@ const json = async <T>(c: any, schema: z.ZodType<T>): Promise<T> => {
   try { return schema.parse(await c.req.json()); } catch { throw new AppError("invalid_input"); }
 };
 const inputId = (v: string) => idSchema.parse(v);
+
+const conflictTypes = new Set(["decision", "constraint"]);
+function conflictReason(left: any, right: any) {
+  if (!conflictTypes.has(left.type) || !conflictTypes.has(right.type)) return "";
+  const files = left.files.filter((file: string) => right.files.includes(file));
+  const terms = (value: any) => new Set(String(value).toLowerCase().split(/[^a-z0-9\u4e00-\u9fff]+/u).filter((term: string) => term.length > 2));
+  const leftTerms = terms([left.title, ...left.decisions, ...left.constraints].join(" "));
+  const rightTerms = terms([right.title, ...right.decisions, ...right.constraints].join(" "));
+  const overlap = [...leftTerms].filter(term => rightTerms.has(term)).length;
+  if (!files.length && overlap < 2) return "";
+  return files.length ? `共享文件 ${files.slice(0, 3).join(", ")} 上存在相互关联的决策或约束` : "决策或约束的关键内容高度相似，需要人工确认";
+}
+
+async function addMemorySources(db: Sql, memoryId: string, repo: string, commit: string, files: string[]) {
+  const values: [string, string, string, string][] = [];
+  const repositoryUrl = gitIntegration(repo).url;
+  if (repositoryUrl) values.push(["repository", repo, repo, repositoryUrl]);
+  const commitUrl = gitCommitUrl(repo, commit);
+  if (commitUrl) values.push(["commit", commit, commit.slice(0, 12), commitUrl]);
+  for (const file of files) {
+    const url = gitFileUrl(repo, commit, file);
+    if (url) values.push(["file", file, file, url]);
+  }
+  for (const [kind, locator, title, url] of values) {
+    await db.query(`INSERT INTO memory_sources(id,memory_id,kind,locator,title,url,created_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(memory_id,kind,locator) DO NOTHING`,
+      [crypto.randomUUID(), memoryId, kind, locator, title, url, Date.now()]);
+  }
+}
+
+async function detectConflicts(db: Sql, projectId: string, memoryId: string, content: any, repo: string, actor: Identity) {
+  if (!conflictTypes.has(content.type)) return;
+  const rows = await db.query(`SELECT id,content FROM memories WHERE project_id=$1 AND repo=$2 AND id<>$3`, [projectId, repo, memoryId]);
+  for (const row of rows) {
+    const reason = conflictReason(content, row.content);
+    if (!reason) continue;
+    const [memoryA, memoryB] = [memoryId, row.id].sort();
+    await db.query(`INSERT INTO memory_conflicts(id,project_id,memory_a,memory_b,reason,created_by,created_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(memory_a,memory_b) DO NOTHING`,
+      [crypto.randomUUID(), projectId, memoryA, memoryB, reason, actor.id, Date.now()]);
+  }
+}
+
+async function loadSources(db: Sql, ids: string[]) {
+  const map = new Map<string, any[]>();
+  await Promise.all(ids.map(async id => map.set(id, await db.query(
+    "SELECT id,kind,locator,title,url,created_at FROM memory_sources WHERE memory_id=$1 ORDER BY created_at", [id]))));
+  return map;
+}
 
 export function createTeamApp(db: Sql) {
   const app = new Hono();
@@ -229,6 +280,119 @@ export function createTeamApp(db: Sql) {
     const offset = z.coerce.number().int().min(0).max(100000).parse(c.req.query("offset") || "0");
     return c.json(await searchProject(db, id, q, repo, offset));
   });
+  app.get("/api/memories/:id/sources", async c => {
+    const user = await authenticate(c, db, true);
+    const id = inputId(c.req.param("id"));
+    const [memory] = await db.query("SELECT project_id FROM memories WHERE id=$1", [id]);
+    if (!memory) throw new AppError("not_found", 404);
+    await requireProject(db, user, memory.project_id);
+    return c.json({ sources: await db.query(
+      "SELECT id,kind,locator,title,url,created_at FROM memory_sources WHERE memory_id=$1 ORDER BY created_at", [id]) });
+  });
+  app.get("/api/projects/:id/conflicts", async c => {
+    const user = await authenticate(c, db, true);
+    const id = inputId(c.req.param("id"));
+    await requireProject(db, user, id);
+    const conflicts = await db.query(`SELECT c.*,a.content AS memory_a_content,b.content AS memory_b_content,
+      a.repo,a.branch,a.commit_sha,b.branch AS memory_b_branch,b.commit_sha AS memory_b_commit
+      FROM memory_conflicts c JOIN memories a ON a.id=c.memory_a JOIN memories b ON b.id=c.memory_b
+      WHERE c.project_id=$1 ORDER BY c.created_at DESC LIMIT 100`, [id]);
+    return c.json({ conflicts: conflicts.map(row => ({
+      ...row, memory_a: { id: row.memory_a, ...row.memory_a_content, branch: row.branch, commit: row.commit_sha },
+      memory_b: { id: row.memory_b, ...row.memory_b_content, branch: row.memory_b_branch, commit: row.memory_b_commit },
+    })) });
+  });
+  app.patch("/api/conflicts/:id", async c => {
+    const user = await authenticate(c, db, true);
+    const id = inputId(c.req.param("id"));
+    const body = await json(c, z.object({ status: z.enum(["open", "confirmed", "resolved", "ignored"]) }).strict());
+    const [conflict] = await db.query("SELECT project_id FROM memory_conflicts WHERE id=$1", [id]);
+    if (!conflict) throw new AppError("not_found", 404);
+    await requireProject(db, user, conflict.project_id, true);
+    await db.query("UPDATE memory_conflicts SET status=$1,resolved_at=$2 WHERE id=$3",
+      [body.status, ["resolved", "ignored"].includes(body.status) ? Date.now() : null, id]);
+    await audit(db, user, conflict.project_id, id, "conflict_updated", body.status);
+    return c.json({ ok: true });
+  });
+  app.get("/api/projects/:id/work-items", async c => {
+    const user = await authenticate(c, db, true);
+    const id = inputId(c.req.param("id"));
+    await requireProject(db, user, id);
+    return c.json({ work_items: await db.query(
+      "SELECT * FROM work_items WHERE project_id=$1 ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,updated_at DESC", [id]) });
+  });
+  app.post("/api/projects/:id/work-items", async c => {
+    const user = await authenticate(c, db, true);
+    const projectId = inputId(c.req.param("id"));
+    await requireProject(db, user, projectId);
+    const body = await json(c, z.object({
+      kind: z.enum(["task", "risk"]), title: nameSchema, description: z.string().max(4000).default(""),
+      status: z.enum(["open", "in_progress", "done", "wont_do"]).default("open"),
+      priority: z.enum(["low", "medium", "high", "critical"]).default("medium"),
+      owner: z.string().max(120).default(""), due_date: z.string().max(40).default(""),
+      repo: z.string().max(500).default(""), memory_id: z.uuid().nullable().default(null),
+      source_url: z.url().max(1000).or(z.literal("")).default(""),
+    }).strict());
+    if (body.repo && !(await db.query("SELECT repo FROM repositories WHERE project_id=$1 AND repo=$2", [projectId, body.repo])).length) {
+      throw new AppError("invalid_input");
+    }
+    if (body.memory_id && !(await db.query("SELECT id FROM memories WHERE id=$1 AND project_id=$2", [body.memory_id, projectId])).length) {
+      throw new AppError("invalid_input");
+    }
+    const id = crypto.randomUUID(), now = Date.now();
+    await db.query(`INSERT INTO work_items(id,project_id,kind,title,description,status,priority,owner,due_date,repo,memory_id,source_url,created_by,created_at,updated_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14)`,
+      [id, projectId, body.kind, body.title, body.description, body.status, body.priority, body.owner, body.due_date, body.repo, body.memory_id, body.source_url, user.id, now]);
+    await audit(db, user, projectId, id, "work_item_created", body.kind);
+    return c.json({ id }, 201);
+  });
+  app.patch("/api/work-items/:id", async c => {
+    const user = await authenticate(c, db, true);
+    const id = inputId(c.req.param("id"));
+    const body = await json(c, z.object({
+      title: nameSchema, description: z.string().max(4000), status: z.enum(["open", "in_progress", "done", "wont_do"]),
+      priority: z.enum(["low", "medium", "high", "critical"]), owner: z.string().max(120),
+      due_date: z.string().max(40), source_url: z.url().max(1000).or(z.literal("")),
+    }).strict());
+    const [item] = await db.query("SELECT project_id FROM work_items WHERE id=$1", [id]);
+    if (!item) throw new AppError("not_found", 404);
+    await requireProject(db, user, item.project_id);
+    await db.query(`UPDATE work_items SET title=$1,description=$2,status=$3,priority=$4,owner=$5,due_date=$6,source_url=$7,updated_at=$8 WHERE id=$9`,
+      [body.title, body.description, body.status, body.priority, body.owner, body.due_date, body.source_url, Date.now(), id]);
+    await audit(db, user, item.project_id, id, "work_item_updated", body.status);
+    return c.json({ ok: true });
+  });
+  app.delete("/api/work-items/:id", async c => {
+    const user = await authenticate(c, db, true);
+    const id = inputId(c.req.param("id"));
+    const [item] = await db.query("SELECT project_id FROM work_items WHERE id=$1", [id]);
+    if (!item) throw new AppError("not_found", 404);
+    await requireProject(db, user, item.project_id, true);
+    await db.query("DELETE FROM work_items WHERE id=$1", [id]);
+    await audit(db, user, item.project_id, id, "work_item_deleted");
+    return c.json({ ok: true });
+  });
+  app.get("/api/projects/:id/integrations", async c => {
+    const user = await authenticate(c, db, true);
+    const id = inputId(c.req.param("id"));
+    await requireProject(db, user, id);
+    const repos = await db.query<{ repo: string }>("SELECT repo FROM repositories WHERE project_id=$1 ORDER BY repo", [id]);
+    return c.json({ integrations: repos.map(({ repo }) => gitIntegration(repo)) });
+  });
+  app.post("/api/projects/:id/integrations/commit", async c => {
+    const user = await authenticate(c, db, true);
+    const projectId = inputId(c.req.param("id"));
+    await requireProject(db, user, projectId);
+    const body = await json(c, z.object({ repo: z.string().max(500), commit: z.string().max(128), memory_id: z.uuid().optional() }).strict());
+    if (!(await db.query("SELECT repo FROM repositories WHERE project_id=$1 AND repo=$2", [projectId, body.repo])).length) throw new AppError("forbidden", 403);
+    const result = await fetchCommit(body.repo, body.commit);
+    if (body.memory_id) {
+      const [memory] = await db.query("SELECT id FROM memories WHERE id=$1 AND project_id=$2", [body.memory_id, projectId]);
+      if (!memory) throw new AppError("invalid_input");
+      await addMemorySources(db, body.memory_id, body.repo, body.commit, []);
+    }
+    return c.json(result);
+  });
   app.post("/api/memories/:id/retract", async c => {
     const user = await authenticate(c, db, true);
     await retractMemory(db, user, inputId(c.req.param("id")));
@@ -299,7 +463,7 @@ export function createTeamApp(db: Sql) {
       for (const memory of body.memories) {
         const repo = normalizeRepo(memory.repo);
         const project = repo ? await resolveProject(tx, user, repo) : null;
-        if (!project) throw new AppError("forbidden", 403);
+        if (!repo || !project) throw new AppError("forbidden", 403);
         if (memory.created_at < Math.max(Number(project.joined_at), Number(user.device_created_at)) || memory.created_at > Date.now() + 60000) throw new AppError("historical_memory");
         if (memory.policy_version !== project.policy_version) throw new AppError("invalid_policy", 409);
         if (privacyReason(memory) || memory.files.some(f => !safeFile(f))) throw new AppError("sensitive_content");
@@ -315,7 +479,11 @@ export function createTeamApp(db: Sql) {
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(device_id,client_memory_id) DO NOTHING RETURNING id`,
           [id, project.id, user.id, user.device_id, memory.client_memory_id, repo, memory.branch, memory.commit, memory.agent, JSON.stringify(content), memory.policy_version, memory.created_at, Date.now()]);
         const [existing] = inserted.length ? inserted : await tx.query("SELECT id FROM memories WHERE device_id=$1 AND client_memory_id=$2", [user.device_id, memory.client_memory_id]);
-        if (inserted.length) await audit(tx, user, project.id, id, "memory_shared");
+        if (inserted.length) {
+          await addMemorySources(tx, id, repo, memory.commit, memory.files);
+          await detectConflicts(tx, project.id, id, content, repo, user);
+          await audit(tx, user, project.id, id, "memory_shared");
+        }
         results.push({ client_memory_id: memory.client_memory_id, id: existing.id, status: inserted.length ? "uploaded" : "duplicate" });
       }
       return results;
@@ -368,15 +536,17 @@ export async function searchProject(db: Sql, id: string, q = "", repo = "", offs
     m.uploaded_at,u.name AS author,d.name AS device FROM memories m JOIN users u ON u.id=m.user_id
     JOIN devices d ON d.id=m.device_id LEFT JOIN memory_reviews r ON r.memory_id=m.id
     WHERE ${condition} ORDER BY m.created_at DESC,m.id LIMIT $5 OFFSET $6`, [id, q, pattern, repo, limit, offset]);
-  return { total: count.total, memories: rows.map(r => ({ ...r.content, ...Object.fromEntries(Object.entries(r).filter(([key]) => key !== "content")), review: r.review || defaultReview, created_at: Number(r.created_at), uploaded_at: Number(r.uploaded_at) })) };
+  const sources = await loadSources(db, rows.map(row => row.id));
+  return { total: count.total, memories: rows.map(r => ({ ...r.content, ...Object.fromEntries(Object.entries(r).filter(([key]) => key !== "content")), review: r.review || defaultReview, sources: sources.get(r.id) || [], created_at: Number(r.created_at), uploaded_at: Number(r.uploaded_at) })) };
 }
 
 async function rankedProject(db: Sql, id: string, context: RecallContext) {
   const rows = await db.query(`SELECT m.id,m.content,m.repo,m.branch,m.commit_sha,m.agent,m.created_at,r.content AS review,u.name AS author
     FROM memories m JOIN users u ON u.id=m.user_id LEFT JOIN memory_reviews r ON r.memory_id=m.id
     WHERE m.project_id=$1 AND COALESCE(r.content->>'validity','active')='active'`, [id]);
+  const sources = await loadSources(db, rows.map(row => row.id));
   return rankReferences(rows.map(r => ({ ...r.content, id: r.id, repo: r.repo, branch: r.branch, commit_sha: r.commit_sha,
-    agent: r.agent, created_at: Number(r.created_at), review: r.review || defaultReview, author: r.author, source: "team" as const })), context);
+    agent: r.agent, created_at: Number(r.created_at), review: r.review || defaultReview, sources: sources.get(r.id) || [], author: r.author, source: "team" as const })), context);
 }
 
 export async function recall(db: Sql, user: Identity, rawRepo: string, q: string, action: "search" | "brief" | "handoff", input = {}) {

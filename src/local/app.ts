@@ -12,6 +12,7 @@ import { mountUi, securityHeaders } from "../web.ts";
 import { createHash } from "node:crypto";
 import { recallLocal } from "./recall.ts";
 import { recallContextSchema } from "../shared/types.ts";
+import { createProxyFetch } from "../shared/http.ts";
 
 export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
   const app = new Hono();
@@ -22,8 +23,9 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     const secrets = readSecrets(dir);
     const signature = createHash("sha256").update(JSON.stringify([config, secrets, process.env.STARMEM_MODEL_KEY || ""])).digest("hex");
     if (runtime?.signature === signature) return runtime;
-    const team = new TeamClient(config.team_url, secrets.device_key || "");
-    const model = modelCaller(config, secrets.model_key || process.env.STARMEM_MODEL_KEY || "", fetch,
+    const request = createProxyFetch(config.proxy_url, { username: secrets.proxy_username, password: secrets.proxy_password });
+    const team = new TeamClient(config.team_url, secrets.device_key || "", request);
+    const model = modelCaller(config, secrets.model_key || process.env.STARMEM_MODEL_KEY || "", request,
       usage => store.recordUsage(usage));
     const modelScope = createHash("sha256").update(JSON.stringify([config.model, secrets.model_key || process.env.STARMEM_MODEL_KEY || ""])).digest("hex");
     runtime = { signature, modelScope, config, team, model, engine: new SyncEngine(store, () => readConfig(dir), team, model) };
@@ -88,7 +90,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     return c.json({ config, project, context: { repo: context.repo, branch: context.branch, commit: context.commit },
       stats: store.stats(), device_configured: !!secrets.device_key, model_configured: !!(secrets.model_key || process.env.STARMEM_MODEL_KEY) && !!config.model.model,
       model_usage: { observation: JSON.parse(store.meta("model_usage_observation") || "null"), classification: JSON.parse(store.meta("model_usage_classification") || "null") },
-      model_usage_daily: store.usage(),
+      model_usage_daily: store.usage(), proxy_configured: !!config.proxy_url,
       observer_error: store.meta("observer_error") || "", connection_error, last_processed_at: Number(store.meta("last_processed_at") || 0), processing });
   });
   app.get("/api/local/memories", c => {
@@ -116,11 +118,13 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
   });
   app.put("/api/local/config", async c => {
     const body = z.object({ config: configSchema.omit({ connected_at: true }), device_key: z.string().max(300).optional(),
-      model_key: z.string().max(1000).optional() }).strict().parse(await c.req.json());
+      model_key: z.string().max(1000).optional(), proxy_username: z.string().max(300).optional(),
+      proxy_password: z.string().max(1000).optional() }).strict().parse(await c.req.json());
     const previous = readConfig(dir);
     const config = { ...body.config, connected_at: previous.connected_at };
     if (body.device_key) {
-      const team = new TeamClient(config.team_url, body.device_key);
+      const request = createProxyFetch(config.proxy_url, { username: body.proxy_username, password: body.proxy_password });
+      const team = new TeamClient(config.team_url, body.device_key, request);
       await team.call("/v1/team/status");
       config.connected_at = Date.now();
     } else if (config.team_url !== previous.team_url) {
@@ -128,7 +132,16 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
       writeSecrets({ device_key: "" }, dir);
     }
     writeConfig(config, dir);
-    writeSecrets({ ...(body.device_key ? { device_key: body.device_key } : {}), ...(body.model_key !== undefined ? { model_key: body.model_key } : {}) }, dir);
+    writeSecrets({
+      ...(body.device_key ? { device_key: body.device_key } : {}),
+      ...(body.model_key !== undefined ? { model_key: body.model_key } : {}),
+      ...(config.proxy_url
+        ? {
+          ...(body.proxy_username !== undefined ? { proxy_username: body.proxy_username } : {}),
+          ...(body.proxy_password !== undefined ? { proxy_password: body.proxy_password } : {}),
+        }
+        : { proxy_username: "", proxy_password: "" }),
+    }, dir);
     return c.json({ ok: true });
   });
   app.patch("/api/local/locale", async c => {

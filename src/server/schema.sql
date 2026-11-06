@@ -70,6 +70,48 @@ CREATE TABLE IF NOT EXISTS memory_reviews (
   content JSONB NOT NULL,
   reviewer_id TEXT NOT NULL REFERENCES users(id)
 );
+CREATE TABLE IF NOT EXISTS memory_sources (
+  id TEXT PRIMARY KEY,
+  memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('repository','commit','file','pull_request','issue','url')),
+  locator TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  UNIQUE (memory_id,kind,locator)
+);
+CREATE INDEX IF NOT EXISTS memory_sources_memory ON memory_sources(memory_id);
+CREATE TABLE IF NOT EXISTS memory_conflicts (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  memory_a TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+  memory_b TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open','confirmed','resolved','ignored')) DEFAULT 'open',
+  created_by TEXT NOT NULL REFERENCES users(id),
+  created_at BIGINT NOT NULL,
+  resolved_at BIGINT,
+  UNIQUE (memory_a,memory_b)
+);
+CREATE INDEX IF NOT EXISTS memory_conflicts_project ON memory_conflicts(project_id,status,created_at DESC);
+CREATE TABLE IF NOT EXISTS work_items (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('task','risk')),
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('open','in_progress','done','wont_do')) DEFAULT 'open',
+  priority TEXT NOT NULL CHECK (priority IN ('low','medium','high','critical')) DEFAULT 'medium',
+  owner TEXT NOT NULL DEFAULT '',
+  due_date TEXT NOT NULL DEFAULT '',
+  repo TEXT NOT NULL DEFAULT '',
+  memory_id TEXT REFERENCES memories(id) ON DELETE SET NULL,
+  source_url TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL REFERENCES users(id),
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS work_items_project ON work_items(project_id,status,priority,updated_at DESC);
 CREATE TABLE IF NOT EXISTS retractions (
   memory_id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id),

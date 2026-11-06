@@ -9,7 +9,7 @@ import "./style.css";
 type Locale = "zh-CN" | "en-US";
 const readView = () => {
   const hash = location.hash.slice(1);
-  return ["memories", "projects", "repositories", "members", "devices", "audit", "settings", "queue", "guide"].includes(hash) ? hash : "memories";
+  return ["memories", "projects", "repositories", "members", "devices", "audit", "conflicts", "work", "integrations", "settings", "queue", "guide"].includes(hash) ? hash : "memories";
 };
 const I18n = createContext({ locale: "zh-CN" as Locale, t: (key: string, vars?: Record<string, string | number>): string => key });
 const useI18n = () => useContext(I18n);
@@ -137,10 +137,10 @@ function Detail({ memory, close, retract, canRetract, retry, canReview, saveRevi
       <div><dt>{t("createdAt")}</dt><dd>{formatDate(memory.created_at, locale)}</dd></div>
       {memory.reason && <div><dt>{t("reason")}</dt><dd>{t(memory.reason)}</dd></div>}
       <div><dt>{t("validity")}</dt><dd>{t(review.validity)}</dd></div><div><dt>{t("evidence")}</dt><dd>{t(review.evidence)}</dd></div>
-      <div><dt>{t("stage")}</dt><dd>{t(review.stage)}</dd></div>
+      <div><dt>{t("stage")}</dt><dd>{t(review.stage)}</dd></div><div><dt>{t("feedback")}</dt><dd>{t(review.feedback || "none")}</dd></div>
       {memory.attempts > 0 && <div><dt>{t("attempts")}</dt><dd>{number(memory.attempts, locale)}</dd></div>}
       {memory.next_retry && <div><dt>{t("nextRetry")}</dt><dd>{formatDate(memory.next_retry, locale)}</dd></div>}
-    </dl>{canReview && <form className="review-form" onSubmit={async e => {
+    </dl>{memory.sources?.length > 0 && <section className="source-list"><h3>{t("sources")}</h3><ul>{memory.sources.map((source: any) => <li key={source.id}><a href={source.url} target="_blank" rel="noreferrer">{source.title || source.locator}</a><span>{t(source.kind)}</span></li>)}</ul></section>}{canReview && <form className="review-form" onSubmit={async e => {
       e.preventDefault(); setBusy(true); setError("");
       try {
         const values = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
@@ -152,7 +152,9 @@ function Detail({ memory, close, retract, canRetract, retry, canReview, saveRevi
       <label>{t("validity")}<select name="validity" defaultValue={review.validity}><option value="active">{t("active")}</option><option value="needs_review">{t("needs_review")}</option><option value="superseded">{t("superseded")}</option></select></label>
       <label>{t("evidence")}<select name="evidence" defaultValue={review.evidence}>{["unspecified", "requirement", "proposal", "hypothesis", "verified"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label>
       <label>{t("stage")}<select name="stage" defaultValue={review.stage}>{["unknown", "modified", "tested", "committed", "deployed"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label>
+      <label>{t("feedback")}<select name="feedback" defaultValue={review.feedback || "none"}>{["none", "helpful", "inaccurate", "outdated"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label>
     </div><label>{t("supersededBy")}<input name="superseded_by" defaultValue={review.superseded_by || ""} placeholder={t("memoryId")} /></label>
+    <label>{t("correction")}<textarea name="correction" defaultValue={review.correction || ""} maxLength={2000} rows={3} /></label>
     <label>{t("reviewNote")}<textarea name="note" defaultValue={review.note} maxLength={1000} rows={2} /></label>
     {error && <div role="alert" className="error">{t(error)}</div>}<button className="secondary" disabled={busy}><Check size={16} />{t("saveReview")}</button></form>}</article>{(canRetract || retry) && <footer>{retry && <button className="secondary" onClick={retry}><RefreshCw size={16} />{t("retry")}</button>}{canRetract && <button className="danger" onClick={retract}><Trash2 size={16} />{t("retract")}</button>}</footer>}</Modal>;
 }
@@ -184,8 +186,9 @@ function LocalSettings({ state, changed }: { state: any; changed: () => void }) 
     const form = e.currentTarget;
     const d = Object.fromEntries(new FormData(form)) as Record<string, string>;
     try {
-      await api("/api/local/config", { config: { team_url: d.team_url, locale, model: { base_url: d.base_url, model: d.model, api: d.api, reasoning: d.reasoning } },
-        ...(d.device_key ? { device_key: d.device_key } : {}), ...(d.model_key ? { model_key: d.model_key } : {}) }, "PUT");
+      await api("/api/local/config", { config: { team_url: d.team_url, proxy_url: d.proxy_url, locale, model: { base_url: d.base_url, model: d.model, api: d.api, reasoning: d.reasoning } },
+        ...(d.device_key ? { device_key: d.device_key } : {}), ...(d.model_key ? { model_key: d.model_key } : {}),
+        ...(d.proxy_username ? { proxy_username: d.proxy_username } : {}), ...(d.proxy_password ? { proxy_password: d.proxy_password } : {}) }, "PUT");
       (form.elements.namedItem("device_key") as HTMLInputElement).value = "";
       (form.elements.namedItem("model_key") as HTMLInputElement).value = "";
       changed(); setSaved(true);
@@ -193,6 +196,11 @@ function LocalSettings({ state, changed }: { state: any; changed: () => void }) 
   }}><section className="settings-section"><h2><Users size={18} />{t("teamConnection")}</h2><Status state={state.device_configured ? "connected" : "disconnected"} />
     <label>{t("teamUrl")}<input name="team_url" type="url" required defaultValue={config.team_url} /></label>
     <label>{t("deviceKey")}<input name="device_key" type="password" autoComplete="off" placeholder={t("keepKey")} /></label></section>
+    <section className="settings-section"><h2><Globe2 size={18} />{t("proxy")}</h2><Status state={state.proxy_configured ? "configured" : "unconfigured"} />
+      <label>{t("proxyUrl")}<input name="proxy_url" type="url" defaultValue={config.proxy_url} placeholder="http://127.0.0.1:7890" /></label>
+      <div className="form-grid"><label>{t("proxyUsername")}<input name="proxy_username" autoComplete="off" placeholder={t("keepProxyCredential")} /></label>
+        <label>{t("proxyPassword")}<input name="proxy_password" type="password" autoComplete="off" placeholder={t("keepProxyCredential")} /></label></div>
+    </section>
     <section className="settings-section"><h2><Laptop size={18} />{t("model")}</h2><Status state={state.model_configured ? "configured" : "unconfigured"} />
       <label>{t("modelBaseUrl")}<input name="base_url" type="url" required defaultValue={config.model.base_url} /></label>
       <div className="form-grid"><label>{t("modelName")}<input name="model" defaultValue={config.model.model} /></label><label>{t("modelApi")}<select name="api" defaultValue={config.model.api}><option value="chat">{t("chat")}</option><option value="responses">{t("responses")}</option></select></label></div>
@@ -329,10 +337,11 @@ function App() {
             if (view === "memories") {
               const result = await api(`/api/projects/${active.id}/memories?q=${encodeURIComponent(search)}&offset=${offset}`);
               if (!cancelled) { setMemories(result.memories); setTotal(result.total); setMore(offset + result.memories.length < result.total); }
-            } else if (["repositories", "members", "audit"].includes(view)) {
+            } else if (["repositories", "members", "audit", "conflicts", "work", "integrations"].includes(view)) {
               const suffix = view === "repositories" ? "repos" : view;
-              const result = await api(`/api/projects/${active.id}/${suffix}`);
-              if (!cancelled) setRecords(result[suffix]);
+              const path = view === "conflicts" ? "conflicts" : view === "work" ? "work-items" : view === "integrations" ? "integrations" : suffix;
+              const result = await api(`/api/projects/${active.id}/${path}`);
+              if (!cancelled) setRecords(result[view === "repositories" ? "repos" : view === "work" ? "work_items" : view]);
             }
           } else { setMemories([]); setRecords([]); }
         }
@@ -404,6 +413,14 @@ function App() {
       { name: "summary", label: t("summary"), type: "textarea", placeholder: t("noteSummary"), required: true }],
       submit: data => mutate("/api/local/memories", { ...data, facts: [], decisions: [], fixes: [], constraints: [], files: [] }) });
   }
+  function createWorkItem() {
+    setDialog({ title: t("newWorkItem"), fields: [
+      { name: "kind", label: t("kind"), value: "task", options: [{ value: "task", label: t("task") }, { value: "risk", label: t("risk") }] },
+      { name: "title", label: t("title"), required: true }, { name: "description", label: t("description"), type: "textarea" },
+      { name: "priority", label: t("priority"), value: "medium", options: ["low", "medium", "high", "critical"].map(v => ({ value: v, label: t(v) })) },
+      { name: "owner", label: t("owner") }, { name: "due_date", label: t("dueDate"), type: "date" },
+    ], submit: data => mutate(`/api/projects/${projectId}/work-items`, data) });
+  }
   function askRetract(memory: Memory) {
     setSelected(null);
     setConfirmation({ title: t("confirmRetract"), body: t("confirmRetractBody"),
@@ -427,7 +444,9 @@ function App() {
   ] : [
     { key: "memories", icon: FileText, label: "memories" }, { key: "projects", icon: FolderGit2, label: "projects" },
     { key: "repositories", icon: GitBranch, label: "repositories" }, { key: "members", icon: Users, label: "members" },
-    { key: "devices", icon: KeyRound, label: "devices" }, ...(projectAdmin ? [{ key: "audit", icon: ShieldCheck, label: "audit" }, { key: "settings", icon: Settings2, label: "settings" }] : []),
+    { key: "conflicts", icon: ShieldCheck, label: "conflicts" }, { key: "work", icon: Check, label: "workItems" },
+    { key: "integrations", icon: Globe2, label: "integrations" }, { key: "devices", icon: KeyRound, label: "devices" },
+    ...(projectAdmin ? [{ key: "audit", icon: ShieldCheck, label: "audit" }, { key: "settings", icon: Settings2, label: "settings" }] : []),
   ];
   const stats = local?.stats || {};
   const localTotal = Object.values(stats).reduce<number>((sum, n) => sum + Number(n), 0);
@@ -461,6 +480,7 @@ function App() {
           {!isLocal && view === "projects" && user?.role === "admin" && <button className="primary" onClick={createProject}><Plus size={16} />{t("newProject")}</button>}
           {!isLocal && view === "repositories" && projectAdmin && <button className="primary" onClick={addRepo}><Plus size={16} />{t("addRepo")}</button>}
           {!isLocal && view === "members" && projectAdmin && user?.role === "admin" && <button className="primary" onClick={() => void addMember()}><Plus size={16} />{t("addMember")}</button>}
+          {!isLocal && view === "work" && <button className="primary" onClick={createWorkItem}><Plus size={16} />{t("newWorkItem")}</button>}
           {!isLocal && view === "devices" && <button className="primary" onClick={createDevice}><Plus size={16} />{t("newDevice")}</button>}
         </div></div>
         {error && <div role="alert" className="error page-alert">{t(error)}</div>}{notice && <div role="status" className="toast"><Check size={16} />{t(notice)}</div>}
@@ -515,6 +535,9 @@ function App() {
         {!isLocal && view === "devices" && (records.length ? <div className="table-scroll"><table><thead><tr><th>{t("device")}</th><th>{t("member")}</th><th>{t("deviceKey")}</th><th>{t("status")}</th><th>{t("createdAt")}</th><th /></tr></thead><tbody>
           {records.map(r => <tr key={r.id}><td><span className="cell-with-icon"><Laptop size={18} /><strong>{r.name}</strong></span></td><td>{r.user_name}</td><td><code>****{r.key_suffix}</code></td><td><Status state={r.revoked_at ? "revoked" : "active"} /></td><td>{formatDate(r.created_at, locale)}</td><td>{!r.revoked_at && <IconButton title={t("revoke")} onClick={() => setConfirmation({ title: t("confirmRevoke"), body: t("confirmRevokeBody"), action: () => mutate(`/api/devices/${r.id}/revoke`, {}) })}><Trash2 size={16} /></IconButton>}</td></tr>)}</tbody></table></div> : <Empty title={t("noDevices")} detail={t("noDevicesDetail")} />)}
         {!isLocal && view === "audit" && (records.length ? <div className="table-scroll"><table><thead><tr><th>{t("action")}</th><th>{t("actor")}</th><th>{t("target")}</th><th>{t("reason")}</th><th>{t("time")}</th></tr></thead><tbody>{records.map(r => <tr key={r.id}><td>{t(r.action)}</td><td>{r.actor_name}</td><td><code className="truncate-id">{r.target_id}</code></td><td>{t(r.reason)}</td><td>{formatDate(r.created_at, locale)}</td></tr>)}</tbody></table></div> : <Empty title={t("noAudit")} />)}
+        {!isLocal && view === "conflicts" && (records.length ? <div className="table-scroll"><table><thead><tr><th>{t("status")}</th><th>{t("memory")}</th><th>{t("conflictReason")}</th><th>{t("time")}</th><th /></tr></thead><tbody>{records.map(r => <tr key={r.id}><td><Status state={r.status} /></td><td><button className="text-button" onClick={() => setSelected(r.memory_a)}>{r.memory_a.title}</button><br /><button className="text-button" onClick={() => setSelected(r.memory_b)}>{r.memory_b.title}</button></td><td>{r.reason}</td><td>{formatDate(r.created_at, locale)}</td><td>{projectAdmin && r.status === "open" && <button className="text-button" onClick={() => mutate(`/api/conflicts/${r.id}`, { status: "resolved" }, "PATCH")}>{t("resolve")}</button>}</td></tr>)}</tbody></table></div> : <Empty title={t("noConflicts")} detail={t("noConflictsDetail")} />)}
+        {!isLocal && view === "work" && (records.length ? <div className="table-scroll"><table><thead><tr><th>{t("kind")}</th><th>{t("title")}</th><th>{t("status")}</th><th>{t("priority")}</th><th>{t("owner")}</th><th>{t("dueDate")}</th><th /></tr></thead><tbody>{records.map(r => <tr key={r.id}><td>{t(r.kind)}</td><td><strong>{r.title}</strong><small>{r.description}</small></td><td>{t(r.status)}</td><td>{t(r.priority)}</td><td>{r.owner || "-"}</td><td>{r.due_date || "-"}</td><td>{projectAdmin && <IconButton title={t("remove")} onClick={() => setConfirmation({ title: t("confirmRemove"), action: () => mutate(`/api/work-items/${r.id}`, undefined, "DELETE") })}><Trash2 size={16} /></IconButton>}</td></tr>)}</tbody></table></div> : <Empty title={t("noWorkItems")} detail={t("noWorkItemsDetail")} />)}
+        {!isLocal && view === "integrations" && (records.length ? <div className="table-scroll"><table><thead><tr><th>{t("repository")}</th><th>{t("provider")}</th><th>{t("status")}</th><th>{t("link")}</th></tr></thead><tbody>{records.map(r => <tr key={r.repo}><td><code>{r.repo}</code></td><td>{r.provider}</td><td><Status state={r.configured ? "configured" : "available"} /></td><td>{r.url && <a href={r.url} target="_blank" rel="noreferrer"><ArrowUpRight size={15} /></a>}</td></tr>)}</tbody></table></div> : <Empty title={t("noIntegrations")} detail={t("noIntegrationsDetail")} />)}
         {view === "settings" && (isLocal ? <LocalSettings key={local?.config?.team_url} state={local} changed={changed} /> : project && <form className="settings-form" key={project.id} onSubmit={async e => {
           e.preventDefault(); const data = Object.fromEntries(new FormData(e.currentTarget)); try { await mutate(`/api/projects/${project.id}`, data, "PATCH"); } catch (e) { setError(code(e)); }
         }}><section className="settings-section"><h2>{t("project")}</h2><label>{t("name")}<input name="name" defaultValue={project.name} required maxLength={100} /></label>

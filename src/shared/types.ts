@@ -33,6 +33,8 @@ export const memoryReviewSchema = z.object({
   superseded_by: z.uuid().nullable().default(null),
   evidence: z.enum(["unspecified", "requirement", "proposal", "hypothesis", "verified"]).default("unspecified"),
   stage: z.enum(["unknown", "modified", "tested", "committed", "deployed"]).default("unknown"),
+  feedback: z.enum(["none", "helpful", "inaccurate", "outdated"]).default("none"),
+  correction: z.string().max(2000).default(""),
   note: z.string().max(1000).default(""),
 }).strict().refine(v => (v.validity === "superseded") === (v.superseded_by !== null), { message: "invalid_replacement" });
 export type MemoryReview = z.infer<typeof memoryReviewSchema> & { reviewed_at: number | null; verified_at: number | null };
@@ -77,6 +79,7 @@ export interface ModelConfig {
 }
 export interface LocalConfig {
   team_url: string;
+  proxy_url: string;
   model: ModelConfig;
   locale: "zh-CN" | "en-US";
   connected_at: number | null;

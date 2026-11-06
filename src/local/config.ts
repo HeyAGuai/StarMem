@@ -10,6 +10,11 @@ export const configSchema = z.object({
     const u = new URL(v);
     return !u.username && !u.password && (u.protocol === "https:" || (u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)));
   }).default("https://agent.starai.chat"),
+  proxy_url: z.string().max(500).refine(v => {
+    if (!v) return true;
+    const u = new URL(v);
+    return ["http:", "https:"].includes(u.protocol) && !u.username && !u.password && !!u.hostname;
+  }).default(""),
   model: z.object({
     base_url: z.url().refine(v => ["http:", "https:"].includes(new URL(v).protocol) && !new URL(v).password).default("https://api.openai.com/v1"),
     model: z.string().max(200).default(""),
@@ -36,12 +41,12 @@ export function writeConfig(config: LocalConfig, dir = dataDir()) {
   chmodSync(join(dir, "settings.json"), 0o600);
 }
 
-export function readSecrets(dir = dataDir()): { device_key?: string; model_key?: string } {
+export function readSecrets(dir = dataDir()): { device_key?: string; model_key?: string; proxy_username?: string; proxy_password?: string } {
   const file = join(dir, "credentials.json");
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
 }
 
-export function writeSecrets(values: { device_key?: string; model_key?: string }, dir = dataDir()) {
+export function writeSecrets(values: { device_key?: string; model_key?: string; proxy_username?: string; proxy_password?: string }, dir = dataDir()) {
   ensureDataDir(dir);
   const file = join(dir, "credentials.json");
   writeFileSync(file, JSON.stringify({ ...readSecrets(dir), ...values }), { mode: 0o600 });

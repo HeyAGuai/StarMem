@@ -7,6 +7,7 @@ import { createLocalApp } from "../src/local/app.ts";
 import { readConfig, writeSecrets } from "../src/local/config.ts";
 import { normalizeHook, observeSession } from "../src/local/observer.ts";
 import { modelCaller } from "../src/local/model.ts";
+import { createProxyFetch } from "../src/shared/http.ts";
 const content = { title: "Private project note", type: "discovery" as const, summary: "Verified local project behavior.", facts: [], decisions: [], fixes: [], constraints: [], files: [] };
 
 const fixtures: { dir: string; store: LocalStore }[] = [];
@@ -79,4 +80,13 @@ test("model provider supports chat and Responses without leaking provider errors
   }
   await expect(modelCaller(config, "fixture-only", (async () => new Response("sensitive-provider-debug", { status: 500 })) as any)("system", "input")).rejects.toThrow("model_unavailable");
   rmSync(dir, { recursive: true });
+});
+test("proxy fetch carries configured proxy without exposing credentials", async () => {
+  let captured: any;
+  const request = createProxyFetch("http://127.0.0.1:7890", { username: "proxy-user", password: "proxy-secret" },
+    (async (url: any, init: any) => { captured = { url, init }; return Response.json({ ok: true }); }) as any);
+  await request("https://example.test", { method: "GET" });
+  expect(captured.url).toBe("https://example.test");
+  expect(captured.init.proxy).toContain("proxy-user");
+  expect(captured.init.proxy).toContain("proxy-secret");
 });

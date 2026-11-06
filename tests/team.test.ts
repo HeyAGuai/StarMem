@@ -213,6 +213,43 @@ describe("sharing, recall and physical retraction", () => {
     const hidden = await (await request("/v1/team/search", { key: memberKey, body: { repo: "github.com/team/app", q: "Reviewable" } })).json();
     expect(hidden.total).toBe(0);
   });
+  test("feedback and correction are stored and source links are attached", async () => {
+    const id = (await (await upload({
+      title: "Source linked decision", commit: "abc123def456", files: ["src/auth.ts"],
+      summary: "A source linked project decision",
+    })).json()).results[0].id;
+    const review = await request(`/api/memories/${id}/review`, { cookie: memberCookie, method: "PUT",
+      body: { validity: "active", evidence: "verified", stage: "committed", feedback: "helpful", correction: "Keep the authorization check server-side.", note: "" } });
+    expect(review.status).toBe(200);
+    const listed = await (await request(`/api/projects/${projectId}/memories?q=Source%20linked`, { cookie: memberCookie })).json();
+    expect(listed.memories[0].review.feedback).toBe("helpful");
+    expect(listed.memories[0].review.correction).toContain("server-side");
+    expect(listed.memories[0].sources.some((source: any) => source.kind === "commit" && source.url.includes("/commit/abc123def456"))).toBe(true);
+    expect(listed.memories[0].sources.some((source: any) => source.kind === "file" && source.url.includes("/blob/abc123def456/src/auth.ts"))).toBe(true);
+  });
+  test("related decisions create a reviewable conflict", async () => {
+    await upload({ title: "Conflict decision A", type: "decision", files: ["src/conflict.ts"], decisions: ["Use server authorization"], summary: "Conflict A" });
+    await upload({ title: "Conflict decision B", type: "decision", files: ["src/conflict.ts"], decisions: ["Use client authorization"], summary: "Conflict B" });
+    const result = await (await request(`/api/projects/${projectId}/conflicts`, { cookie: memberCookie })).json();
+    expect(result.conflicts.some((conflict: any) => conflict.reason.includes("共享文件"))).toBe(true);
+  });
+  test("project tasks and risks are scoped and manageable", async () => {
+    const created = await request(`/api/projects/${projectId}/work-items`, { cookie: memberCookie, body: {
+      kind: "risk", title: "Proxy availability", description: "VPN may be unavailable", priority: "high", owner: "Member", due_date: "2026-12-01",
+    } });
+    expect(created.status).toBe(201);
+    const id = (await created.json()).id;
+    const listed = await (await request(`/api/projects/${projectId}/work-items`, { cookie: memberCookie })).json();
+    expect(listed.work_items.find((item: any) => item.id === id).kind).toBe("risk");
+    expect((await request(`/api/work-items/${id}`, { cookie: memberCookie, method: "PATCH", body: {
+      title: "Proxy availability", description: "Proxy is required for this repository", status: "in_progress", priority: "critical", owner: "Admin", due_date: "2026-12-02", source_url: "",
+    } })).status).toBe(200);
+  });
+  test("Git integrations expose repository status without external writes", async () => {
+    const result = await (await request(`/api/projects/${projectId}/integrations`, { cookie: memberCookie })).json();
+    expect(result.integrations.find((item: any) => item.repo === "github.com/team/app").provider).toBe("github");
+    expect(result.integrations.find((item: any) => item.repo === "github.com/team/app").url).toBe("https://github.com/team/app");
+  });
   test("handoff brief keeps evidence labels and stays bounded", async () => {
     const handoff = await (await request("/v1/team/handoff", { key: memberKey, body: { repo: "github.com/team/app" } })).json();
     expect(handoff.brief).toContain("Project handoff");
