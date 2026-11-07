@@ -42,7 +42,7 @@ export const zh = {
   removeMemberImpact: "移除当前项目的成员资格，该账号和已有共享记忆保留。",
   removeWorkImpact: "永久删除此任务或风险，关联记忆保留。",
   disableAccountImpact: "该账号将无法登录或访问团队，已有项目记忆保留。",
-  enableAccountImpact: "该账号将恢复登录和原有项目访问权限。",
+  enableAccountImpact: "该账号可重新登录并访问原有项目，旧登录和设备授权不会恢复。",
   saved: "已保存", created: "已创建", copied: "已复制", copy: "复制", keyIssued: "设备密钥已签发",
   keyOnce: "密钥仅在此显示一次。", deviceName: "设备名称", deviceKey: "设备密钥", modelKey: "模型密钥",
   teamUrl: "团队服务地址", proxy: "网络代理", proxyUrl: "代理地址", proxyUsername: "代理用户名", proxyPassword: "代理密码", keepProxyCredential: "留空保留已有凭证", proxyOptional: "可选", editRepoProxy: "设置仓库代理", cloudProxyHint: "这是云端访问 Git 服务使用的代理地址，必须能从云端服务器访问；清空地址会移除代理及凭证。", clearProxyCredentials: "清除已保存的代理凭证", clearProxyCredentialsHint: "勾选后删除已保存的用户名和密码。", modelBaseUrl: "模型接口地址", modelName: "模型名称", modelApi: "接口类型", reasoning: "推理强度",
@@ -98,7 +98,7 @@ export const zh = {
   replacementMemory: "后续替代记忆", previousMemories: "被此记忆替代的记录", noReplacement: "尚未指定替代记忆。",
   noPredecessors: "暂无前序替代记录。", replacementUnavailable: "替代记忆已撤回或当前不可用。",
   unknownStage: "未说明",
-  sharedView: "共享记忆", loginTeam: "登录团队", localLoginHint: "使用邮箱和密码登录，即可访问管理员分配的项目，并连接同步与检索。本机私有记忆不会自动上传。",
+  sharedView: "共享记忆", loginTeam: "登录团队", localLoginHint: "登录后可访问已分配项目，并连接同步与检索。项目摘要脱敏并通过共享判定后上传，手工笔记保留本机。",
   accountConnectionHint: "登录账号即可连接团队，无需填写设备密钥。项目权限由管理员分配；切换团队前请先退出账号。",
   userWorkspace: "用户工作空间",
   allTypes: "全部类型", allStates: "全部状态", sort: "排序", updated: "最近更新", newest: "最新创建", oldest: "最早创建",
@@ -118,7 +118,7 @@ export const zh = {
 };
 export type TextKey = keyof typeof zh;
 export const en: Record<TextKey, string> = {
-  sharedView: "Shared memories", loginTeam: "Sign in to team", localLoginHint: "Sign in with email and password to access assigned projects, sync and recall. Private memories remain local.",
+  sharedView: "Shared memories", loginTeam: "Sign in to team", localLoginHint: "Sign in to access assigned projects, sync and recall. Project summaries upload after redaction and sharing classification; manual notes stay local.",
   accountConnectionHint: "Sign in to connect. No device key is required. Administrators assign project access; sign out before switching teams.",
   userWorkspace: "User workspace",
   allTypes: "All types", allStates: "All states", sort: "Sort", updated: "Recently updated", newest: "Newest first", oldest: "Oldest first",
@@ -178,7 +178,7 @@ export const en: Record<TextKey, string> = {
   removeMemberImpact: "Remove membership in this project. The account and existing shared memories remain.",
   removeWorkImpact: "Permanently delete this task or risk. Related memories remain.",
   disableAccountImpact: "This account will lose sign-in and team access. Existing project memories remain.",
-  enableAccountImpact: "Restore sign-in and existing project access for this account.",
+  enableAccountImpact: "Allow this account to sign in again and access existing projects. Old sessions and device access remain revoked.",
   saved: "Saved", created: "Created", copied: "Copied", copy: "Copy", keyIssued: "Device key issued",
   keyOnce: "This key is shown only once.", deviceName: "Device name", deviceKey: "Device key", modelKey: "Model key",
   teamUrl: "Team server URL", proxy: "Network proxy", proxyUrl: "Proxy URL", proxyUsername: "Proxy username", proxyPassword: "Proxy password", keepProxyCredential: "Leave empty to keep the current credential", proxyOptional: "Optional", editRepoProxy: "Configure repository proxy", cloudProxyHint: "This proxy is used by the cloud server to reach Git services and must be reachable from that server. Clearing the URL removes the proxy and its credentials.", clearProxyCredentials: "Clear saved proxy credentials", clearProxyCredentialsHint: "Remove the saved username and password.", modelBaseUrl: "Model API base URL", modelName: "Model name", modelApi: "API type", reasoning: "Reasoning effort",
