@@ -27,6 +27,13 @@ export const sharedMemorySchema = memoryContentSchema.extend({
 
 export type MemoryContent = z.infer<typeof memoryContentSchema>;
 export type SharedMemory = z.infer<typeof sharedMemorySchema>;
+export const manualSharedMemorySchema = sharedMemorySchema.extend({ agent: z.enum(["claude", "codex", "manual"]) });
+export const decisionDetailSchema = z.object({
+  explanation: z.string().trim().min(1).max(1200),
+  evidence: z.array(z.string().max(500)).max(6).default([]),
+  missing_context: z.array(z.string().max(500)).max(6).default([]),
+}).strict();
+export type DecisionDetail = z.infer<typeof decisionDetailSchema>;
 export type QueueState = typeof queueStates[number];
 export const memoryReviewSchema = z.object({
   validity: z.enum(["active", "needs_review", "superseded"]).default("active"),
@@ -50,6 +57,9 @@ export interface MemoryActivity {
   attempts?: number;
   review?: MemoryReview;
   files?: string[];
+  decision_detail?: DecisionDetail;
+  project_name?: string;
+  policy_version?: number;
 }
 export const recallContextSchema = z.object({
   q: z.string().max(200).default(""),
@@ -73,6 +83,7 @@ export interface LocalMemory extends MemoryContent {
   next_retry: number | null;
   remote_id: string | null;
   approved: SharedMemory | null;
+  manual_share_pending?: boolean;
   review: MemoryReview;
 }
 export interface ProjectPolicy {
@@ -82,6 +93,7 @@ export interface ProjectPolicy {
   policy_version: number;
   policy_prompt: string;
   repos: string[];
+  description?: string;
 }
 export interface RepositoryPolicy {
   repo: string;

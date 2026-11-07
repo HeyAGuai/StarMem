@@ -18,9 +18,13 @@ async function fixture() {
   const db = embeddedDatabase(); await migrate(db); cleanup.push(() => db.close());
   const team = createTeamApp(db);
   let failEnrollment = false;
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request =>
-    failEnrollment && new URL(request.url).pathname === "/api/devices" && request.method === "POST"
-      ? Response.json({ error: { code: "internal_error" } }, { status: 503 }) : team.fetch(request) });
+  let loseShareReply = false;
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async request => {
+    if (failEnrollment && new URL(request.url).pathname === "/api/devices" && request.method === "POST") return Response.json({ error: { code: "internal_error" } }, { status: 503 });
+    const response = await team.fetch(request);
+    return loseShareReply && new URL(request.url).pathname === "/api/memories/manual"
+      ? Response.json({ error: { code: "team_unavailable" } }, { status: 503 }) : response;
+  } });
   cleanup.push(() => server.stop(true));
   const url = server.url.origin, password = `A1!${crypto.randomUUID()}`;
   const remote = (path: string, body?: unknown, cookie = "", method = body ? "POST" : "GET") => fetch(`${url}${path}`, {
@@ -53,8 +57,84 @@ async function fixture() {
   };
   return { db, dir, store, url, password, remote, ids, projects, admin, request, login,
     restart: () => { local = createLocalApp(store, dir, dir); }, process: () => local.processQueue(),
-    failEnrollment: (value: boolean) => { failEnrollment = value; } };
+    failEnrollment: (value: boolean) => { failEnrollment = value; }, loseShareReply: (value: boolean) => { loseShareReply = value; } };
 }
+
+test("manual sharing previews redaction, preserves old manual sources and enforces account/project authorization", async () => {
+  const f = await fixture(), cookie = await f.login();
+  const note = f.store.add(content, { repo: "", cwd: "", branch: "", commit: "", agent: "manual", session_id: "", created_at: 1 });
+  const secret = `sk-${crypto.randomUUID().replaceAll("-", "")}`;
+  const input = { project_id: f.projects[0], repo: "github.com/account/alice", content: { ...content, summary: `Keep rollback. api_key=${secret}` } };
+  const previewPath = `/api/local/team/memories/${note.id}/share-preview`, sharePath = `/api/local/team/memories/${note.id}/share`;
+  expect((await f.request(previewPath, input)).status).toBe(401);
+  const options = await (await f.request("/api/local/team/share-options", undefined, cookie)).json();
+  expect(options.projects.map((p: any) => p.id)).toEqual([f.projects[0]]);
+  expect(options.projects[0].repos).toEqual(["github.com/account/alice"]);
+  const response = await f.request(previewPath, input, cookie), preview = await response.json();
+  expect(response.status).toBe(200); expect(JSON.stringify(preview).includes(secret)).toBe(false);
+  expect(preview.redacted).toBe(true);
+  expect(preview.content.summary).toContain("Keep rollback");
+  const body = { ...input, content: preview.content, policy_version: preview.policy_version, confirmed: true };
+  expect((await f.request(sharePath, { ...body, confirmed: false }, cookie)).status).toBe(400);
+  expect((await f.request(sharePath, { ...body, content: input.content }, cookie)).status).toBe(400);
+  expect((await f.request(sharePath, { ...body, project_id: f.projects[1] }, cookie)).status).toBe(403);
+  const shared = await f.request(sharePath, body, cookie);
+  expect(shared.status).toBe(200);
+  const [remote] = await f.db.query("SELECT agent,created_at,content FROM memories WHERE client_memory_id=$1", [note.id]);
+  expect(remote.agent).toBe("manual"); expect(Number(remote.created_at)).toBe(1);
+  expect(JSON.stringify(remote).includes(secret)).toBe(false);
+  expect(f.store.get(note.id)?.reason).toBe("manual_share");
+  expect(f.store.get(note.id)?.summary).toBe(content.summary);
+  expect((await f.db.query("SELECT id FROM audit WHERE action='memory_manually_shared'")).length).toBe(1);
+  expect((await f.request(sharePath, body, cookie)).status).toBe(400);
+  const next = f.store.add(content, { repo: "", cwd: "", branch: "", commit: "", agent: "manual", session_id: "" });
+  expect((await f.request(`/api/local/team/memories/${next.id}/share-preview`, input, cookie)).status).toBe(200);
+  await f.remote(`/api/projects/${f.projects[0]}/members/${f.ids[0]}`, undefined, f.admin, "DELETE");
+  expect((await f.request(`/api/local/team/memories/${next.id}/share`, body, cookie)).status).toBe(403);
+  expect(f.store.get(next.id)?.state).toBe("local_only");
+});
+
+test("lost manual-sharing replies can be retried after restart without duplicates, draft changes or resurrecting withdrawals", async () => {
+  const f = await fixture();
+  let cookie = await f.login();
+  const note = f.store.add(content, { repo: "", cwd: "", branch: "", commit: "", agent: "manual", session_id: "", created_at: 1 });
+  const input = { project_id: f.projects[0], repo: "github.com/account/alice", content };
+  const previewPath = `/api/local/team/memories/${note.id}/share-preview`, sharePath = `/api/local/team/memories/${note.id}/share`;
+  const preview = await (await f.request(previewPath, input, cookie)).json();
+  const body = { ...input, policy_version: preview.policy_version, confirmed: true };
+  f.loseShareReply(true);
+  expect((await f.request(sharePath, body, cookie)).status).toBe(503);
+  expect(f.store.get(note.id)?.state).toBe("local_only");
+  expect(f.store.get(note.id)?.manual_share_pending).toBe(true);
+  f.restart(); f.loseShareReply(false);
+  const restored = await (await f.request(previewPath, { ...input, content: { ...content, summary: "Changed" } }, cookie)).json();
+  expect(restored.pending).toBe(true); expect(restored.content).toEqual(content);
+  expect((await f.request(sharePath, { ...body, content: { ...content, summary: "Changed" } }, cookie)).status).toBe(409);
+  const bob = await f.login("bob");
+  expect((await f.request(previewPath, { ...input, project_id: f.projects[1], repo: "github.com/account/bob" }, bob)).status).toBe(409);
+  expect((await f.request(sharePath, { ...body, project_id: f.projects[1], repo: "github.com/account/bob" }, bob)).status).toBe(409);
+  expect(!!f.store.meta(`manual_share:${note.id}`)).toBe(true);
+  cookie = await f.login();
+  await f.request("/api/local/team/auth/logout", {}, cookie);
+  cookie = await f.login();
+  await f.db.query("UPDATE projects SET policy_version=2 WHERE id=$1", [f.projects[0]]);
+  expect((await f.request(sharePath, body, cookie)).status).toBe(200);
+  expect(f.store.get(note.id)?.manual_share_pending).toBe(false);
+  expect((await f.db.query("SELECT id FROM memories WHERE client_memory_id=$1", [note.id])).length).toBe(1);
+  expect((await f.db.query("SELECT id FROM audit WHERE action='memory_manually_shared'")).length).toBe(1);
+
+  const withdrawn = f.store.add(content, { repo: "", cwd: "", branch: "", commit: "", agent: "manual", session_id: "" });
+  f.loseShareReply(true);
+  const path = `/api/local/team/memories/${withdrawn.id}/share`;
+  const newBody = { ...body, policy_version: 2 };
+  expect((await f.request(path, newBody, cookie)).status).toBe(503);
+  const [remote] = await f.db.query("SELECT id FROM memories WHERE client_memory_id=$1", [withdrawn.id]);
+  await f.remote(`/api/memories/${remote.id}/retract`, {}, f.admin);
+  f.loseShareReply(false);
+  expect((await f.request(path, newBody, cookie)).status).toBe(200);
+  expect(f.store.get(withdrawn.id)?.state).toBe("retracted");
+  expect((await f.db.query("SELECT id FROM memories WHERE client_memory_id=$1", [withdrawn.id])).length).toBe(0);
+});
 
 test("account login connects assigned projects, sync and recall without a manual key and survives restart", async () => {
   const f = await fixture();

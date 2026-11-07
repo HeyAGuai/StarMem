@@ -49,9 +49,16 @@ export function SelectControl({ label, value, options, onChange, searchable = fa
   onChange: (value: string) => void; searchable?: boolean; disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
+  const [retained, setRetained] = useState(false);
   const [position, setPosition] = useState({ left: 0, top: 0, width: 200 });
   const trigger = useRef<HTMLButtonElement>(null), popup = useRef<HTMLDivElement>(null);
   const shown = options.filter(option => option.label.toLowerCase().includes(query.toLowerCase()));
+  useLayoutEffect(() => {
+    if (open) { setRetained(true); return; }
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) { setRetained(false); return; }
+    const timer = setTimeout(() => setRetained(false), 120);
+    return () => clearTimeout(timer);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     popup.current?.showPopover();
@@ -91,7 +98,7 @@ export function SelectControl({ label, value, options, onChange, searchable = fa
     onClick={() => { setQuery(""); setOpen(!open); }} onKeyDown={e => {
       if (["ArrowDown", "ArrowUp"].includes(e.key)) { e.preventDefault(); setOpen(true); }
     }}><span>{options.find(option => option.value === value)?.label || label}</span><ChevronDown size={14} /></button>
-    {open && <div ref={popup} popover="manual" className="select-popup" style={position}>
+    {(open || retained) && <div ref={popup} popover="manual" inert={!open} aria-hidden={!open} className={`select-popup${open ? "" : " select-exit"}`} style={position}>
       {searchable && <div className="select-search"><Search size={15} /><input aria-label={label} value={query} onChange={e => setQuery(e.target.value)} /></div>}
       <div role="listbox" aria-label={label}>{shown.map(option => <button type="button" role="option" key={option.value}
         aria-selected={option.value === value} onClick={() => { onChange(option.value); setOpen(false); trigger.current?.focus(); }}>
@@ -125,10 +132,23 @@ export function CopyContent({ value, secret = false }: { value: string; secret?:
   </div>;
 }
 
-export function Tabs({ values, active, onChange }: {
-  values: { value: string; label: string }[]; active: string; onChange: (value: string) => void;
+export function Tabs({ values, active, onChange, label, idPrefix }: {
+  values: { value: string; label: string }[]; active: string; onChange: (value: string) => void; label?: string; idPrefix?: string;
 }) {
-  return <div className="workspace-tabs" role="tablist">{values.map((item, index) => <button key={item.value} type="button" role="tab"
+  const ref = useRef<HTMLDivElement>(null);
+  const [indicator, setIndicator] = useState({ left: 0, width: 0 });
+  useLayoutEffect(() => {
+    const measure = () => {
+      const selected = ref.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (selected) setIndicator({ left: selected.offsetLeft, width: selected.offsetWidth });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    if (ref.current) observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [active, values.map(value => value.label).join("|")]);
+  return <div ref={ref} className="workspace-tabs" role="tablist" aria-label={label}>{values.map((item, index) => <button key={item.value} type="button" role="tab"
+    id={idPrefix ? `${idPrefix}-tab-${item.value}` : undefined} aria-controls={idPrefix ? `${idPrefix}-panel-${item.value}` : undefined}
     aria-selected={active === item.value} tabIndex={active === item.value ? 0 : -1} onClick={() => onChange(item.value)}
     onKeyDown={e => {
       const next = e.key === "ArrowRight" ? (index + 1) % values.length : e.key === "ArrowLeft" ? (index + values.length - 1) % values.length
@@ -136,7 +156,7 @@ export function Tabs({ values, active, onChange }: {
       if (next < 0) return;
       e.preventDefault(); onChange(values[next].value);
       e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("button")[next]?.focus();
-    }}>{item.label}</button>)}</div>;
+    }}>{item.label}</button>)}<span className="tab-indicator" aria-hidden="true" style={{ width: indicator.width, transform: `translateX(${indicator.left}px)` }} /></div>;
 }
 
 export function PanelError({ error, retry }: { error: string; retry: () => void }) {
@@ -158,5 +178,5 @@ export function AsyncAction({ action, children, className = "secondary" }: { act
   const { t } = useI18n(), [busy, setBusy] = useState(false), [error, setError] = useState("");
   return <span className="async-action"><button type="button" className={className} aria-busy={busy} disabled={busy} onClick={async () => {
     setBusy(true); setError(""); try { await action(); } catch (e) { setError((e as { code?: string }).code || "error"); } finally { setBusy(false); }
-  }}>{busy && <LoaderCircle className="spin" size={15} />}{children}</button>{error && <span className="field-error" role="alert">{t(error)}</span>}</span>;
+  }}>{busy && <LoaderCircle className="spin action-loader" size={15} />}<span className="action-content">{children}</span></button>{error && <span className="field-error" role="alert">{t(error)}</span>}</span>;
 }

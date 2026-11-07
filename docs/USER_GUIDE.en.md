@@ -61,6 +61,10 @@ listens on loopback and does not require website sign-in.
 1. Ask the administrator to create your account and assign its projects.
 2. Click Sign in to team in the local dashboard. Enter https://agent.starai.chat, your email and password.
 3. Assigned projects, background sync and MCP use your account automatically. No manual device key is required. Login survives service restarts; signing out disconnects synchronization.
+
+Local memory details explain sharing decisions and missing information. Insufficient context and project relevance are business judgments, not mandatory privacy labels. Older records without explanations can be classified again using the configured model.
+
+To override a relevance decision, open a local-only memory and choose **Share manually**. Select an authorized project and repository, edit the sharing copy, review its complete redacted preview, then confirm. This flow does not call a model. It supports individual old memories, manual notes and records without a repository. Original content, creation time and source are retained. Automatic historical uploads remain disabled. Retries reconcile uncertain submissions without duplicates or reviving retracted memories.
 4. The default source is Local service API. It only uses independently
    callable API environment settings available to the StarMem local service; it
    does not read Codex/Claude's internal model selection.

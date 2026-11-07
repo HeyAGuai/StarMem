@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { dataDir, ensureDataDir } from "./config.ts";
-import { defaultReview, memoryContentSchema, memoryReviewSchema, type LocalMemory, type MemoryActivity, type MemoryContent, type QueueState, type RecallContext } from "../shared/types.ts";
+import { decisionDetailSchema, defaultReview, memoryContentSchema, memoryReviewSchema, type LocalMemory, type MemoryActivity, type MemoryContent, type QueueState, type RecallContext } from "../shared/types.ts";
 import { rankReferences } from "../shared/recall.ts";
 import { AppError } from "../shared/errors.ts";
 import { privacyReason, redactCapture, redactValue, safeFile } from "../shared/privacy.ts";
@@ -16,10 +16,14 @@ const activityReasons = new Set([
   "model_not_configured", "model_unavailable", "host_model_unavailable", "model_invalid_output", "model_unsafe_output",
   "unauthorized", "forbidden", "not_found", "invalid_input", "invalid_policy", "conflict", "rate_limited", "invalid_origin",
   "internal_error", "team_unavailable", "processing_failed", "retracted", "author_retracted", "admin_deleted", "retraction_pending",
+  "manual_share", "reclassification_requested",
 ]);
 
 export class LocalStore {
   db: Database;
+  private active = new Set<string>();
+  claim(id: string) { if (this.active.has(id)) return false; this.active.add(id); return true; }
+  release(id: string) { this.active.delete(id); }
   constructor(dir = dataDir()) {
     ensureDataDir(dir);
     const file = join(dir, "starmem.db");
@@ -157,6 +161,11 @@ export class LocalStore {
   recordActivity(id: string, event: Omit<MemoryActivity, "id" | "created_at"> & { created_at?: number }) {
     const activity: MemoryActivity = { ...event, id: crypto.randomUUID(), created_at: event.created_at ?? Date.now(),
       reason: activityReasons.has(event.reason) ? event.reason : event.reason ? "processing_failed" : "" };
+    if (activity.decision_detail) {
+      activity.decision_detail = decisionDetailSchema.parse(redactValue(activity.decision_detail));
+      if (privacyReason(activity.decision_detail)) throw new AppError("sensitive_content");
+    }
+    if (activity.project_name) activity.project_name = redactValue(activity.project_name).slice(0, 100);
     this.db.query("INSERT INTO memory_activity(id,memory_id,content,created_at) VALUES (?,?,?,?)")
       .run(activity.id, id, JSON.stringify(activity), activity.created_at);
   }
@@ -204,7 +213,8 @@ export class LocalStore {
       FROM model_usage ${where} GROUP BY day,purpose ORDER BY day DESC,purpose`).all(...params);
     return { summary, requests, daily, total: summary.requests, more: offset + requests.length < summary.requests };
   }
-  update(id: string, values: Partial<Pick<LocalMemory, "state" | "reason" | "attempts" | "next_retry" | "remote_id" | "approved">>, kind: MemoryActivity["kind"] = "retry") {
+  update(id: string, values: Partial<Pick<LocalMemory, "state" | "reason" | "attempts" | "next_retry" | "remote_id" | "approved">>, kind: MemoryActivity["kind"] = "retry",
+    context: Pick<MemoryActivity, "decision_detail" | "project_name" | "policy_version"> = {}) {
     const allowed = ["state", "reason", "attempts", "next_retry", "remote_id", "approved"] as const;
     const keys = allowed.filter(k => k in values);
     if (!keys.length) return;
@@ -214,7 +224,7 @@ export class LocalStore {
       this.db.query(`UPDATE memories SET ${keys.map(k => `${k}=?`).join(",")} WHERE id=?`)
         .run(...keys.map(k => k === "approved" && values[k] !== null ? JSON.stringify(values[k]) : values[k] as string | number | null), id);
       if (keys.some(key => JSON.stringify(memory[key]) !== JSON.stringify(values[key]))) {
-        this.recordActivity(id, { kind, status: values.state || memory.state, reason: values.reason ?? memory.reason,
+        this.recordActivity(id, { ...context, kind, status: values.state || memory.state, reason: values.reason ?? memory.reason,
           attempts: values.attempts ?? memory.attempts, next_retry: "next_retry" in values ? values.next_retry : memory.next_retry });
       }
     })();
@@ -269,6 +279,7 @@ export class LocalStore {
     return { ...JSON.parse(row.content), id: row.id, repo: row.repo, cwd: row.cwd, branch: row.branch, commit: row.commit_sha,
       agent: row.agent, session_id: row.session_id, created_at: row.created_at, state: row.state, reason: row.reason,
       attempts: row.attempts, next_retry: row.next_retry, remote_id: row.remote_id, approved: row.approved ? JSON.parse(row.approved) : null,
+      manual_share_pending: !!this.meta(`manual_share:${row.id}`),
       review: review ? JSON.parse(review.content) : { ...defaultReview } };
   }
   close() { this.db.close(); }

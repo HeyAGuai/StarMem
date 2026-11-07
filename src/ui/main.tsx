@@ -8,6 +8,7 @@ import { api, ApiError, errorCode as code } from "./api.ts";
 import { I18n, useI18n, type Locale } from "./context.tsx";
 import { AsyncAction, CopyContent, DialogPresence, DiscardPrompt, Loading, PanelError, PasswordInput, SelectControl, Tabs, useUnloadGuard } from "./controls.tsx";
 import { CommitLookup, LocalAccountLogin, ProjectSettings, UsagePanel, WorkDetail } from "./panels.tsx";
+import { ManualShare } from "./sharing.tsx";
 import "./style.css";
 import "./workspace.css";
 
@@ -115,7 +116,7 @@ function Login({ setup, tokenRequired, onLogin }: { setup: boolean; tokenRequire
         <button className="primary full" disabled={busy}>{busy ? <LoaderCircle size={17} className="spin" /> : <ArrowRight size={17} />}{t(setup ? step === 0 ? "continueSetup" : "setup" : "signIn")}</button></div>
     </form><a className="auth-help" href="#guide"><BookOpen size={16} />{t("guide")}</a></section><div className="login-foot"><ShieldCheck size={14} />{t("footerTeam")}</div></main>;
 }
-function Detail({ memory, close, retract, canRetract, retry, canReview, saveReview, isLocal, open, teamPrefix = "/api" }: { memory: Memory; close: () => void; retract: () => void; canRetract: boolean; retry?: () => Promise<void>; canReview: boolean; saveReview: (review: Record<string, string | null>) => Promise<void>; isLocal: boolean; open: (memory: Memory) => void; teamPrefix?: string }) {
+function Detail({ memory, close, retract, canRetract, retry, canReview, saveReview, isLocal, open, teamPrefix = "/api", signedIn = false, login, shared, changed, accessVersion = 0 }: { memory: Memory; close: () => void; retract: () => void; canRetract: boolean; retry?: () => Promise<void>; canReview: boolean; saveReview: (review: Record<string, string | null>) => Promise<void>; isLocal: boolean; open: (memory: Memory) => void; teamPrefix?: string; signedIn?: boolean; login: () => void; shared: (projectId: string) => void; changed: () => void; accessVersion?: number }) {
   const { t, locale } = useI18n();
   const review = memory.review || { validity: "active", superseded_by: null, evidence: "unspecified", stage: "unknown", note: "" };
   const [busy, setBusy] = useState(false);
@@ -126,7 +127,8 @@ function Detail({ memory, close, retract, canRetract, retry, canReview, saveRevi
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   const [reviewValidity, setReviewValidity] = useState(review.validity);
   const [activityLoading, setActivityLoading] = useState(true);
-  const [activity, setActivity] = useState<{ activity: MemoryActivity[]; evolution: { replacement: Memory | null; predecessors: Memory[] } } | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [activity, setActivity] = useState<{ memory: Memory; activity: MemoryActivity[]; evolution: { replacement: Memory | null; predecessors: Memory[] } } | null>(null);
   const activityPath = (id: string) => isLocal ? `/api/local/memories/${id}/activity` : `${teamPrefix}/memories/${id}/activity`;
   useEffect(() => {
     let cancelled = false;
@@ -135,6 +137,13 @@ function Detail({ memory, close, retract, canRetract, retry, canReview, saveRevi
       .catch(e => { if (!cancelled) setError(code(e)); }).finally(() => { if (!cancelled) setActivityLoading(false); });
     return () => { cancelled = true; };
   }, [memory.id, isLocal, revision, teamPrefix]);
+  const liveMemory = activity?.memory || memory;
+  useEffect(() => {
+    if (!isLocal || !["pending_classification", "approved"].includes(liveMemory.state)) return;
+    const timer = setInterval(() => setRevision(n => n + 1), 2000);
+    return () => clearInterval(timer);
+  }, [isLocal, liveMemory.state]);
+  memory = liveMemory;
   async function openRelated(id: string) {
     setBusy(true); setError("");
     try { open((await api(activityPath(id))).memory); } catch (e) { setError(code(e)); } finally { setBusy(false); }
@@ -148,24 +157,42 @@ function Detail({ memory, close, retract, canRetract, retry, canReview, saveRevi
   }
   const freshness = activity?.activity.filter(event => event.kind === "freshness").at(-1);
   const guard = (action: () => void) => dirty ? setPendingAction(() => action) : action();
+  const decision = activity?.activity.filter(event => event.kind === "classification").at(-1);
+  const canShare = isLocal && memory.state === "local_only" && !memory.remote_id;
+  const canReclassify = canShare && !memory.manual_share_pending && ["insufficient_context", "not_project_relevant", "private", "sensitive"].includes(memory.reason);
+  const discardPrompt = <DialogPresence>{pendingAction && <DiscardPrompt keep={() => setPendingAction(null)} discard={() => {
+    const action = pendingAction; setPendingAction(null); setDirty(false); action();
+  }} />}</DialogPresence>;
   const memoryLink = (m: Memory) => <button className="memory-relation" key={m.id} disabled={busy} onClick={() => guard(() => void openRelated(m.id))}>
     <FileText size={16} /><span>{m.title}<small>{m.id}</small></span><ArrowRight size={16} /></button>;
-  return <><Modal title={t("details")} drawer busy={busy} close={() => guard(close)}><article className="memory-detail"><div className="badges"><span className={`type type-${memory.type}`}>{t(memory.type)}</span><Status state={memory.state || "uploaded"} /></div>
-    <h2>{memory.title}</h2><div className="detail-tabs" role="tablist" aria-label={t("details")}>{["details", "activity", "evolution"].map(key => <button type="button" role="tab" key={key}
-      id={`tab-${key}`} aria-controls={`panel-${key}`} aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)}
-      onKeyDown={event => {
-        const tabs = ["details", "activity", "evolution"], index = tabs.indexOf(key);
-        const next = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length
-          : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
-        if (next < 0) return;
-        event.preventDefault(); setTab(tabs[next]);
-        event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
-      }}>{t(key)}</button>)}</div>
+  if (sharing) return <><Modal title={t("manualShare")} drawer busy={busy} close={() => guard(close)}>
+    <ManualShare memory={memory as any} signedIn={signedIn} accessVersion={accessVersion} login={() => guard(login)}
+      close={() => guard(close)} done={shared} changed={changed} dirtyChanged={setDirty} busyChanged={setBusy} /></Modal>{discardPrompt}</>;
+  return <><Modal title={t("details")} drawer busy={busy} close={() => guard(close)}><article className="memory-detail"><div className="badges"><span className={`type type-${memory.type}`}>{t(memory.type)}</span><Status state={memory.manual_share_pending ? "sharing_unconfirmed" : memory.state || "uploaded"} /></div>
+    <h2>{memory.title}</h2><Tabs label={t("details")} idPrefix="memory" values={["details", "activity", "evolution"].map(value => ({ value, label: t(value) }))} active={tab} onChange={setTab} />
     {error && <PanelError error={error} retry={() => setRevision(n => n + 1)} />}
-    <div hidden={tab !== "details"} className="panel-enter" role="tabpanel" id="panel-details" aria-labelledby="tab-details"><p className="summary">{memory.summary}</p>
+    <div hidden={tab !== "details"} className="panel-enter" role="tabpanel" id="memory-panel-details" aria-labelledby="memory-tab-details">
+    {isLocal && <section className="sharing-decision"><div className="section-heading"><h3><ShieldCheck size={17} />{t("sharingDecision")}</h3>
+      <span className="field-hint">{t("decisionIsNotPrivacy")}</span></div>
+      {activityLoading && !activity ? <Loading compact /> : <>
+        {memory.manual_share_pending && <p role="status">{t("sharePendingHint")}</p>}
+        <strong>{t(memory.reason || memory.state)}</strong>
+        <p>{t(`sharingReason_${memory.reason || memory.state}`) === `sharingReason_${memory.reason || memory.state}`
+          ? t("sharingReason_default") : t(`sharingReason_${memory.reason || memory.state}`)}</p>
+        {decision?.decision_detail ? <div className="decision-explanation"><h4>{t("decisionBasis")}</h4><p>{decision.decision_detail.explanation}</p>
+          {decision.decision_detail.evidence.length > 0 && <><h4>{t("decisionEvidence")}</h4><ul>{decision.decision_detail.evidence.map((line, i) => <li key={i}>{line}</li>)}</ul></>}
+          {decision.decision_detail.missing_context.length > 0 && <><h4>{t("missingContext")}</h4><ul>{decision.decision_detail.missing_context.map((line, i) => <li key={i}>{line}</li>)}</ul></>}
+          <small>{decision.project_name} · {t("policyVersion")} {decision.policy_version} · {formatDate(decision.created_at, locale)}</small></div>
+          : ["insufficient_context", "not_project_relevant", "private", "sensitive"].includes(memory.reason) && <p className="field-hint">{t("decisionNotRecorded")}</p>}
+        {canReclassify && <AsyncAction action={async () => {
+          await api(`/api/local/memories/${memory.id}/reclassify`, {}); setRevision(n => n + 1); changed();
+        }}><RefreshCw size={15} />{t("reclassify")}</AsyncAction>}
+      </>}
+    </section>}
+    <p className="summary">{memory.summary}</p>
     {["facts", "decisions", "fixes", "constraints", "files"].map(key => memory[key]?.length ? <section key={key}><h3>{t(key)}</h3>
       <ul>{memory[key].map((item: string, i: number) => <li key={i}>{key === "files" ? <code>{item}</code> : item}</li>)}</ul></section> : null)}
-    <dl className="detail-meta">{["repo", "branch", "commit", "agent", "author", "device"].map(key => memory[key] ? <div key={key}><dt>{t(key === "repo" ? "repository" : key)}</dt><dd>{memory[key]}</dd></div> : null)}
+    <dl className="detail-meta">{["repo", "branch", "commit", "agent", "author", "device"].map(key => memory[key] ? <div key={key}><dt>{t(key === "repo" ? "repository" : key)}</dt><dd>{key === "agent" ? t(memory[key]) : memory[key]}</dd></div> : null)}
       <div><dt>{t("createdAt")}</dt><dd>{formatDate(memory.created_at, locale)}</dd></div>
       {memory.reason && <div><dt>{t("reason")}</dt><dd>{t(memory.reason)}</dd></div>}
       <div><dt>{t("validity")}</dt><dd>{t(review.validity)}</dd></div><div><dt>{t("evidence")}</dt><dd>{t(review.evidence)}</dd></div>
@@ -193,13 +220,15 @@ function Detail({ memory, close, retract, canRetract, retry, canReview, saveRevi
     <label>{t("correction")}<textarea name="correction" defaultValue={review.correction || ""} maxLength={2000} rows={3} /></label>
     <label>{t("reviewNote")}<textarea name="note" defaultValue={review.note} maxLength={1000} rows={2} /></label>
     <button className="secondary" disabled={busy} aria-busy={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}{t("saveReview")}</button></fieldset></form>}</div>
-    {tab === "activity" && <div className="panel-enter" role="tabpanel" id="panel-activity" aria-labelledby="tab-activity">
+    {tab === "activity" && <div className="panel-enter" role="tabpanel" id="memory-panel-activity" aria-labelledby="memory-tab-activity">
       {activityLoading ? <Loading compact /> : !activity ? null : !activity.activity.length ? <p className="field-hint">{t("noActivity")}</p> :
         <ol className="activity-list">{activity.activity.map(event => <li key={event.id}>
           <div className="activity-heading"><strong>{t(`activity_${event.kind}`)}</strong><time>{formatDate(event.created_at, locale)}</time></div>
           <p>{t(event.kind === "freshness" ? `freshness_${event.status}` : ["completed", "blocked", "passed"].includes(event.status) ? `activity_${event.status}` : event.status)}
             {event.reason && <> · {t(event.reason)}</>}</p>
           {event.privacy_scope && <p className="field-hint">{t(`privacy_${event.privacy_scope}`)}</p>}
+          {event.decision_detail && <><p>{event.decision_detail.explanation}</p>
+            {event.decision_detail.missing_context.length > 0 && <p className="field-hint">{t("missingContext")}: {event.decision_detail.missing_context.join("；")}</p>}</>}
           {!!event.next_retry && <p className="field-hint">{t("nextRetry")}: {formatDate(event.next_retry, locale)}</p>}
           {event.review && <div className="review-snapshot"><p>{t(event.review.validity)} · {t(event.review.evidence)} · {t(event.review.stage === "unknown" ? "unknownStage" : event.review.stage)}</p>
             {event.review.superseded_by && <code>{event.review.superseded_by}</code>}
@@ -207,7 +236,7 @@ function Detail({ memory, close, retract, canRetract, retry, canReview, saveRevi
           {!!event.files?.length && <ul>{event.files.map(file => <li key={file}><code>{file}</code></li>)}</ul>}
         </li>)}</ol>}
     </div>}
-    {tab === "evolution" && <div className="panel-enter" role="tabpanel" id="panel-evolution" aria-labelledby="tab-evolution">
+    {tab === "evolution" && <div className="panel-enter" role="tabpanel" id="memory-panel-evolution" aria-labelledby="memory-tab-evolution">
       <dl className="detail-meta"><div><dt>{t("validity")}</dt><dd>{t(review.validity)}</dd></div></dl>
       {isLocal && <section className="freshness-section"><div className="section-heading"><h3>{t("fileFreshness")}</h3>
         <button type="button" className="secondary" onClick={() => void checkFiles()} disabled={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : <RefreshCw size={16} />}{t("checkFiles")}</button></div>
@@ -220,10 +249,9 @@ function Detail({ memory, close, retract, canRetract, retry, canReview, saveRevi
         <section><h3>{t("previousMemories")}</h3>{activity.evolution.predecessors.length ? activity.evolution.predecessors.map(memoryLink) : <p className="field-hint">{t("noPredecessors")}</p>}</section>
       </>}
     </div>}
-    </article>{(canRetract || retry) && <footer>{retry && <AsyncAction action={retry}><RefreshCw size={16} />{t("retry")}</AsyncAction>}{canRetract && <button className="danger" disabled={busy} onClick={() => guard(retract)}><Trash2 size={16} />{t("retract")}</button>}</footer>}</Modal>
-    <DialogPresence>{pendingAction && <DiscardPrompt keep={() => setPendingAction(null)} discard={() => {
-      const action = pendingAction; setPendingAction(null); setDirty(false); action();
-    }} />}</DialogPresence></>;
+    </article>{(canRetract || retry || canShare) && <footer>{retry && <AsyncAction action={retry}><RefreshCw size={16} />{t("retry")}</AsyncAction>}{canRetract && <button className="danger" disabled={busy} onClick={() => guard(retract)}><Trash2 size={16} />{t("retract")}</button>}
+      {canShare && <button className="primary" disabled={busy} onClick={() => guard(() => { setDirty(false); setSharing(true); })}><Upload size={16} />{t("manualShare")}</button>}</footer>}</Modal>
+    {discardPrompt}</>;
 }
 function Status({ state }: { state: string }) {
   const { t } = useI18n();
@@ -233,11 +261,11 @@ function MemoryRows({ memories, open }: { memories: Memory[]; open: (m: Memory) 
   const { t, locale } = useI18n();
   return <div className="memory-list">{memories.map(memory => {
     const Icon = memory.type === "bugfix" ? Bug : memory.type === "decision" ? GitBranch : memory.type === "feature" ? Sparkles : memory.type === "discovery" ? Lightbulb : FileText;
-    const author = memory.author || memory.agent;
+    const author = memory.author || (memory.agent === "manual" ? t("manual") : memory.agent);
     return <button className="memory-row" key={memory.id} onClick={() => open(memory)}>
       <div className={`memory-icon icon-${memory.type}`}><Icon size={19} /></div><div className="memory-main"><div className="memory-heading"><h3>{memory.title}</h3><span className={`type type-${memory.type}`}>{t(memory.type)}</span></div>
         <p>{memory.summary}</p><div className="memory-meta">{author && <span className="memory-author"><span className="author-mark">{author.slice(0, 1).toUpperCase()}</span>{author}</span>}{memory.repo && <span className="repo-inline"><GitBranch size={12} />{memory.repo}</span>}<time>{formatDate(memory.created_at, locale)}</time></div></div>
-      <div className="memory-end"><Status state={memory.state || "uploaded"} /><ArrowUpRight size={16} /></div></button>;
+      <div className="memory-end"><Status state={memory.manual_share_pending ? "sharing_unconfirmed" : memory.state || "uploaded"} /><ArrowUpRight size={16} /></div></button>;
   })}</div>;
 }
 
@@ -323,6 +351,7 @@ function App() {
   const [handoff, setHandoff] = useState("");
   const [mobileNav, setMobileNav] = useState(false);
   const [accountLogin, setAccountLogin] = useState(false), [loginTarget, setLoginTarget] = useState("shared");
+  const [accessVersion, setAccessVersion] = useState(0);
   const [processing, setProcessing] = useState(false), [handoffOpen, setHandoffOpen] = useState(false), [handoffBusy, setHandoffBusy] = useState(false), [handoffError, setHandoffError] = useState("");
   const [workDetail, setWorkDetail] = useState<any>(null), [commitRepo, setCommitRepo] = useState<any>(null), [auditDetail, setAuditDetail] = useState<any>(null), [conflictDetail, setConflictDetail] = useState<any>(null);
   const [dirty, setDirty] = useState(false), [pendingNavigation, setPendingNavigation] = useState<(() => void) | null>(null);
@@ -496,6 +525,7 @@ function App() {
     };
     events.addEventListener("access", event => {
       const access = JSON.parse((event as MessageEvent).data);
+      setAccessVersion(n => n + 1);
       if (!access.user) {
         clearShared(); setUser(null); setProjects([]); setProjectId("");
         localStorage.removeItem("starmem.project");
@@ -796,6 +826,9 @@ function App() {
     <DialogPresence>{dialog && <FormDialog dialog={dialog} close={() => setDialog(null)} />}</DialogPresence>
     <DialogPresence>{confirmation && <ConfirmDialog value={confirmation} close={() => setConfirmation(null)} changed={changed} />}</DialogPresence>
     <DialogPresence>{selected && <Detail key={`${localMemory}-${selected.id}`} memory={selected} isLocal={localMemory} teamPrefix={teamPrefix} open={setSelected} close={() => setSelected(null)} canRetract={localMemory ? selected.state === "uploaded" : projectAdmin || selected.user_id === user?.id}
+      signedIn={!!user} accessVersion={accessVersion} changed={changed}
+      login={() => { setSelected(null); setLoginTarget("memories"); setAccountLogin(true); }}
+      shared={projectId => { setSelected(null); setProjectId(projectId); localStorage.setItem("starmem.project", projectId); location.hash = "shared"; changed(); }}
       canReview={selected.state !== "retracted" && (!localMemory || selected.state !== "uploaded") && (localMemory || projectAdmin || selected.user_id === user?.id)} saveReview={review => saveReview(selected, review)} retract={() => askRetract(selected)}
       retry={localMemory && selected.state === "failed_retrying" ? async () => {
         await mutate(`/api/local/memories/${selected.id}/retry`, {}); setSelected(null);

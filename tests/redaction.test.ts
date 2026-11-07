@@ -51,7 +51,42 @@ test("classification redacts before model calls and after model output, includin
       expect(privacyReason(result.memory)).toBeNull();
     }
   }
-  expect((await classify(content, policy, async () => JSON.stringify({ decision: "local", reason: "insufficient_context" }))).decision).toBe("local");
+  expect((await classify(content, policy, async () => JSON.stringify({ decision: "local", reason: "insufficient_context",
+    detail: { explanation: "The rollback target is not identified.", missing_context: ["Name the deployment and the version to restore."] } }))).decision).toBe("local");
+});
+
+test("new local verdicts cannot omit their justification or the specific missing information", async () => {
+  for (const result of [
+    { decision: "local", reason: "insufficient_context" },
+    { decision: "local", reason: "insufficient_context", detail: { explanation: "The target is missing." } },
+    { decision: "local", reason: "not_project_relevant", detail: { explanation: "Another project." } },
+  ]) await expect(classify(content, policy, async () => JSON.stringify(result))).rejects.toThrow("model_invalid_output");
+});
+test("classification receives project context and persists specific, sanitized decision details", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "starmem-decision-")), store = new LocalStore(dir);
+  fixtures.push({ dir, stores: [store] });
+  const secret = `sk-${crypto.randomUUID().replaceAll("-", "")}`;
+  const memory = store.add(content, meta);
+  const team = new TeamClient("http://fixture.invalid", "");
+  team.resolve = async () => ({ ...policy, description: "Deployment tooling" });
+  const engine = new SyncEngine(store, () => ({ ...readConfig(dir), connected_at: 1 }), team, async (system, input) => {
+    const data = JSON.parse(input);
+    expect(data.project.repo).toBe(meta.repo);
+    expect(data.project.description).toBe("Deployment tooling");
+    expect(data.memory.title).toBe(content.title);
+    expect(system).not.toContain("When uncertain return local");
+    return JSON.stringify({ decision: "local", reason: "insufficient_context", detail: {
+      explanation: `The rollback target is missing. api_key=${secret}`,
+      evidence: ["The source asks to keep rollback."], missing_context: ["Name the deployment and the previous working version."],
+    } });
+  });
+  await engine.process(memory);
+  const event = store.activity(memory.id).activity.find(e => e.decision_detail)!;
+  expect(event.decision_detail?.missing_context).toHaveLength(1);
+  expect(event.policy_version).toBe(1);
+  expect(event.project_name).toBe(policy.name);
+  expect(JSON.stringify(store.activity(memory.id)).includes(secret)).toBe(false);
+  expect(store.get(memory.id)?.reason).toBe("insufficient_context");
 });
 
 test("upgrade requeues old private summaries once without reviving manual, withdrawn or historically ineligible records", async () => {

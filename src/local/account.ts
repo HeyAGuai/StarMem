@@ -4,9 +4,12 @@ import { z } from "zod";
 import { hostname } from "node:os";
 import { AppError } from "../shared/errors.ts";
 import { configSchema, readConfig, readSecrets, writeConfig, writeSecrets, type LocalAccount } from "./config.ts";
+import { manualSharedMemorySchema, memoryContentSchema } from "../shared/types.ts";
+import { privacyReason, redactValue, safeFile } from "../shared/privacy.ts";
+import type { LocalStore } from "./store.ts";
 
 // Upstream cookies stay in the local service. The browser only receives an opaque local session.
-export function mountAccount(app: Hono, dir: string, request: typeof fetch = fetch) {
+export function mountAccount(app: Hono, dir: string, request: typeof fetch = fetch, store?: LocalStore) {
   const cookieName = "sm_local_account";
   const options = { httpOnly: true, sameSite: "Strict" as const, path: "/api/local/team", maxAge: 7 * 86400 };
   const upstream = async (url: string, path: string, cookie = "", body?: unknown, method = "GET") => {
@@ -116,6 +119,87 @@ export function mountAccount(app: Hono, dir: string, request: typeof fetch = fet
       throw new AppError(response.status === 401 ? "unauthorized" : "team_unavailable", response.status);
     }
     return new Response(response.body, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no" } });
+  });
+  const shareInput = z.object({ project_id: z.uuid(), repo: z.string().min(3).max(500), content: memoryContentSchema }).strict();
+  const safeContent = (content: z.infer<typeof memoryContentSchema>) => {
+    const safe = memoryContentSchema.parse(redactValue({ ...content, files: content.files.filter(safeFile) }));
+    if (privacyReason(safe)) throw new AppError("sensitive_content");
+    return safe;
+  };
+  const shareTarget = async (account: LocalAccount, projectId: string, repo: string) => {
+    const { value } = await upstream(account.url, "/api/projects", account.cookie);
+    const project = value.projects.find((p: any) => p.id === projectId);
+    if (!project) throw new AppError("forbidden", 403);
+    const { value: repositories } = await upstream(account.url, `/api/projects/${projectId}/repos`, account.cookie);
+    if (!repositories.repos.some((r: any) => r.repo === repo)) throw new AppError("forbidden", 403);
+    return project;
+  };
+  app.get("/api/local/team/share-options", async c => {
+    const account = session(c);
+    const { value } = await upstream(account.url, "/api/projects", account.cookie);
+    const projects = await Promise.all(value.projects.map(async (p: any) => {
+      const { value } = await upstream(account.url, `/api/projects/${p.id}/repos`, account.cookie);
+      return { id: p.id, name: p.name, repos: value.repos.map((r: any) => r.repo) };
+    }));
+    return c.json({ projects });
+  });
+  app.post("/api/local/team/memories/:id/share-preview", async c => {
+    const account = session(c), id = z.uuid().parse(c.req.param("id"));
+    const memory = store?.get(id);
+    if (!memory || memory.state === "retracted") throw new AppError("not_found", 404);
+    if (memory.state !== "local_only" || memory.remote_id) throw new AppError("invalid_input");
+    const input = shareInput.parse(await c.req.json());
+    const pending = JSON.parse(store!.meta(`manual_share:${id}`) || "null");
+    if (pending && (pending.user_id !== account.user.id || pending.url !== account.url)) throw new AppError("share_pending", 409);
+    const target = pending ? { project_id: pending.body.project_id, repo: pending.body.memories[0].repo } : input;
+    const project = await shareTarget(account, target.project_id, target.repo);
+    const content = pending ? memoryContentSchema.parse(Object.fromEntries(Object.keys(memoryContentSchema.shape)
+      .map(key => [key, pending.body.memories[0][key]]))) : safeContent(input.content);
+    return c.json({ content, project: { id: project.id, name: project.name }, repo: target.repo,
+      policy_version: pending ? pending.body.memories[0].policy_version : project.policy_version,
+      redacted: JSON.stringify(content) !== JSON.stringify(input.content), pending: !!pending,
+      created_at: memory.created_at, agent: memory.agent });
+  });
+  app.post("/api/local/team/memories/:id/share", async c => {
+    const account = session(c), id = z.uuid().parse(c.req.param("id"));
+    const input = shareInput.extend({ policy_version: z.number().int().positive(), confirmed: z.literal(true) }).parse(await c.req.json());
+    const memory = store?.get(id);
+    if (!memory || memory.state === "retracted") throw new AppError("not_found", 404);
+    if (memory.state !== "local_only" || memory.remote_id) throw new AppError("invalid_input");
+    const journalKey = `manual_share:${id}`;
+    const pending = JSON.parse(store!.meta(journalKey) || "null");
+    if (pending && (pending.user_id !== account.user.id || pending.url !== account.url)) throw new AppError("share_pending", 409);
+    if (!store!.claim(id)) throw new AppError("conflict", 409);
+    try {
+      const content = safeContent(input.content);
+      if (JSON.stringify(content) !== JSON.stringify(input.content)) throw new AppError("preview_required");
+      await shareTarget(account, input.project_id, input.repo);
+      if (readSecrets(dir).account?.token !== account.token) throw new AppError("unauthorized", 401);
+      const sameRepo = memory.repo === input.repo;
+      const payload = manualSharedMemorySchema.parse({ ...content, client_memory_id: id, repo: input.repo,
+        branch: sameRepo ? memory.branch : "", commit: sameRepo ? memory.commit : "", agent: memory.agent,
+        created_at: memory.created_at, policy_version: input.policy_version });
+      const body = { project_id: input.project_id, device_id: pending?.device_id || account.device_id, memories: [payload] };
+      if (pending && (pending.user_id !== account.user.id || pending.url !== account.url || JSON.stringify(pending.body) !== JSON.stringify(body))) {
+        throw new AppError("share_pending", 409);
+      }
+      store!.setMeta(journalKey, JSON.stringify({ url: account.url, user_id: account.user.id, device_id: body.device_id, body }));
+      const { value } = await upstream(account.url, "/api/memories/manual", account.cookie, body, "POST");
+      const result = value.results[0];
+      // Preserve explicit withdrawal if it happened while the request was in flight.
+      if (store!.get(id)?.state === "retracted") {
+        await upstream(account.url, `/api/memories/${result.id}/retract`, account.cookie, {}, "POST");
+        store!.update(id, { remote_id: result.id, approved: null, reason: "author_retracted" }, "retraction");
+      } else {
+        store!.update(id, { state: result.status === "retracted" ? "retracted" : "uploaded", remote_id: result.id,
+          reason: result.status === "retracted" ? "retracted" : "manual_share", approved: null, next_retry: null }, "upload");
+      }
+      store!.setMeta(journalKey, "");
+      return c.json({ id: result.id, state: store!.get(id)!.state });
+    } catch (error) {
+      if (error instanceof AppError && ((!pending && [400, 401, 403].includes(error.status)) || error.code === "invalid_policy")) store!.setMeta(journalKey, "");
+      throw error;
+    } finally { store!.release(id); }
   });
   app.all("/api/local/team/*", async c => {
     const path = new URL(c.req.url).pathname.slice("/api/local/team".length);

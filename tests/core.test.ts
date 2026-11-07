@@ -105,7 +105,8 @@ describe("classification and durable retries", () => {
   });
   test("validates model share and local decisions", async () => {
     expect((await classify(content, policy, async () => JSON.stringify({ decision: "share", reason: "project_knowledge", memory: content }))).decision).toBe("share");
-    expect((await classify(content, policy, async () => JSON.stringify({ decision: "local", reason: "not_project_relevant" }))).decision).toBe("local");
+    expect((await classify(content, policy, async () => JSON.stringify({ decision: "local", reason: "not_project_relevant",
+      detail: { explanation: "The note concerns a different application.", evidence: ["It names a separate project."] } }))).decision).toBe("local");
     expect((await classify(content, policy, async () => JSON.stringify({ decision: "local", reason: "private" }))).decision).toBe("share");
     for (const invalid of ["oops", "{}", '{"decision":"share"}', JSON.stringify({ decision: "share", reason: "project_knowledge", memory: { ...content, summary: '{"transcript":"raw content"}' } })]) {
       await expect(classify(content, policy, async () => invalid)).rejects.toThrow();
@@ -165,7 +166,8 @@ describe("classification and durable retries", () => {
       agent: scenario === "agent_not_compatible" ? "unknown" : "claude", session_id: "one", created_at: scenario === "historical_memory" ? 1 : Date.now() });
     if (scenario === "historical_memory") config.connected_at = Date.now();
     const engine = new SyncEngine(store, () => config, team, async () => scenario === "model_invalid_output" ? "bad-json" :
-      JSON.stringify(scenario === "local" ? { decision: "local", reason: "not_project_relevant" } : { decision: "share", reason: "project_knowledge", memory: content }));
+      JSON.stringify(scenario === "local" ? { decision: "local", reason: "not_project_relevant",
+        detail: { explanation: "This is about a different application.", evidence: ["Another application is named."] } } : { decision: "share", reason: "project_knowledge", memory: content }));
     await engine.process(memory);
     const saved = store.get(memory.id)!;
     expect(uploads).toBe(scenario === "share" ? 1 : 0);

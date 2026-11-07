@@ -1,11 +1,11 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z, ZodError } from "zod";
 import { authenticate, createSession, hash, hashPassword, logout, opaqueToken, requireAdmin, requireProject, verifyPassword, type Identity } from "./auth.ts";
 import type { Sql } from "./db.ts";
 import { AppError, errorMessage } from "../shared/errors.ts";
 import { normalizeRepo } from "../shared/repo.ts";
 import { privacyReason, safeFile } from "../shared/privacy.ts";
-import { defaultReview, memoryContentSchema, memoryReviewSchema, recallContextSchema, sharedMemorySchema, type ProjectPolicy, type RecallContext } from "../shared/types.ts";
+import { defaultReview, manualSharedMemorySchema, memoryContentSchema, memoryReviewSchema, recallContextSchema, sharedMemorySchema, type ProjectPolicy, type RecallContext } from "../shared/types.ts";
 import { buildBrief, rankReferences } from "../shared/recall.ts";
 import { mountMcp } from "./mcp.ts";
 import { mountUi, securityHeaders } from "../web.ts";
@@ -562,18 +562,34 @@ export function createTeamApp(db: Sql) {
     await db.query("UPDATE users SET locale=$1 WHERE id=$2", [body.locale, user.id]);
     return c.json({ ok: true });
   });
-  app.post("/v1/team/memories/batch", async c => {
-    const user = await authenticate(c, db);
+  const receiveMemories = async (c: Context, manual = false) => {
+    let user = await authenticate(c, db, manual);
+    const body = manual
+      ? await json(c, z.object({ project_id: z.uuid(), device_id: z.uuid(), memories: z.array(manualSharedMemorySchema).length(1) }).strict())
+      : await json(c, z.object({ memories: z.array(sharedMemorySchema).min(1).max(30) }).strict());
+    if ("device_id" in body) {
+      const [device] = await db.query("SELECT id,created_at,revoked_at FROM devices WHERE id=$1 AND user_id=$2", [body.device_id, user.id]);
+      if (!device) throw new AppError("unauthorized", 401);
+      // A fresh browser login can reconcile an earlier uncertain submission from its revoked device.
+      if (device.revoked_at && !(await db.query(`SELECT id FROM memories WHERE device_id=$1 AND client_memory_id=$2
+        UNION ALL SELECT memory_id AS id FROM retractions WHERE device_id=$1 AND client_memory_id=$2`,
+        [device.id, body.memories[0].client_memory_id])).length) throw new AppError("unauthorized", 401);
+      user = { ...user, device_id: device.id, device_created_at: Number(device.created_at) };
+    }
     if (!user.device_id) throw new AppError("forbidden", 403);
-    const body = await json(c, z.object({ memories: z.array(sharedMemorySchema).min(1).max(30) }).strict());
     const results = await db.transaction(async tx => {
       const results: { client_memory_id: string; id: string; status: string }[] = [];
       for (const memory of body.memories) {
         const repo = normalizeRepo(memory.repo);
         const project = repo ? await resolveProject(tx, user, repo) : null;
         if (!repo || !project) throw new AppError("forbidden", 403);
-        if (memory.created_at < Math.max(Number(project.joined_at), Number(user.device_created_at)) || memory.created_at > Date.now() + 60000) throw new AppError("historical_memory");
-        if (memory.policy_version !== project.policy_version) throw new AppError("invalid_policy", 409);
+        if ("project_id" in body && body.project_id !== project.id) throw new AppError("forbidden", 403);
+        if ((!manual && memory.created_at < Math.max(Number(project.joined_at), Number(user.device_created_at)))
+          || memory.created_at > Date.now() + 60000) throw new AppError("historical_memory");
+        if (memory.policy_version !== project.policy_version && (!manual || !(await tx.query(
+          `SELECT id FROM memories WHERE device_id=$1 AND client_memory_id=$2
+           UNION ALL SELECT memory_id AS id FROM retractions WHERE device_id=$1 AND client_memory_id=$2`,
+          [user.device_id, memory.client_memory_id])).length)) throw new AppError("invalid_policy", 409);
         if (privacyReason(memory) || memory.files.some(f => !safeFile(f))) throw new AppError("sensitive_content");
         const [tombstone] = await tx.query("SELECT memory_id FROM retractions WHERE device_id=$1 AND client_memory_id=$2", [user.device_id, memory.client_memory_id]);
         if (tombstone) {
@@ -586,18 +602,22 @@ export function createTeamApp(db: Sql) {
           (id,project_id,user_id,device_id,client_memory_id,repo,branch,commit_sha,agent,content,policy_version,created_at,uploaded_at)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(device_id,client_memory_id) DO NOTHING RETURNING id`,
           [id, project.id, user.id, user.device_id, memory.client_memory_id, repo, memory.branch, memory.commit, memory.agent, JSON.stringify(content), memory.policy_version, memory.created_at, Date.now()]);
-        const [existing] = inserted.length ? inserted : await tx.query("SELECT id FROM memories WHERE device_id=$1 AND client_memory_id=$2", [user.device_id, memory.client_memory_id]);
+        const [existing] = inserted.length ? inserted : await tx.query("SELECT id,project_id,repo,content FROM memories WHERE device_id=$1 AND client_memory_id=$2", [user.device_id, memory.client_memory_id]);
+        if (manual && !inserted.length && (existing.project_id !== project.id || existing.repo !== repo
+          || JSON.stringify(memoryContentSchema.parse(existing.content)) !== JSON.stringify(content))) throw new AppError("conflict", 409);
         if (inserted.length) {
           await addMemorySources(tx, id, repo, memory.commit, memory.files);
           await detectConflicts(tx, project.id, id, content, repo, user);
-          await audit(tx, user, project.id, id, "memory_shared");
+          await audit(tx, user, project.id, id, manual ? "memory_manually_shared" : "memory_shared");
         }
         results.push({ client_memory_id: memory.client_memory_id, id: existing.id, status: inserted.length ? "uploaded" : "duplicate" });
       }
       return results;
     });
     return c.json({ results });
-  });
+  };
+  app.post("/v1/team/memories/batch", c => receiveMemories(c));
+  app.post("/api/memories/manual", c => receiveMemories(c, true));
   app.post("/v1/team/memories/:id/retract", async c => {
     const user = await authenticate(c, db);
     if (!user.device_id) throw new AppError("forbidden", 403);
@@ -628,7 +648,7 @@ async function audit(db: Sql, user: Identity, projectId: string | null, target: 
 }
 
 export async function resolveProject(db: Sql, user: Identity, repo: string): Promise<ProjectPolicy | null> {
-  const [project] = await db.query<ProjectPolicy>(`SELECT p.id,p.name,p.policy_version,p.policy_prompt,pm.joined_at
+  const [project] = await db.query<ProjectPolicy>(`SELECT p.id,p.name,p.description,p.policy_version,p.policy_prompt,pm.joined_at
     FROM repositories r JOIN projects p ON p.id=r.project_id JOIN project_members pm ON pm.project_id=p.id
     WHERE r.repo=$1 AND pm.user_id=$2 AND p.team_id=$3`, [repo, user.id, user.team_id]);
   if (!project) return null;

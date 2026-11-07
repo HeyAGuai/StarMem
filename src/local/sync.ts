@@ -69,6 +69,11 @@ export class SyncEngine {
     } finally { this.running = false; }
   }
   async process(memory: LocalMemory) {
+    if (!this.store.claim(memory.id)) return;
+    try { await this.processClaimed(this.store.get(memory.id) || memory); }
+    finally { this.store.release(memory.id); }
+  }
+  private async processClaimed(memory: LocalMemory) {
     if (memory.state === "retracted" || memory.state === "local_only" || memory.state === "uploaded") return;
     const localReason = !memory.repo ? "no_project_context"
       : !compatibleAgents.includes(memory.agent as any) ? "agent_not_compatible"
@@ -100,15 +105,17 @@ export class SyncEngine {
         const { title, type, summary, facts, decisions, fixes, constraints, files } = memory;
         const verdict = await classify({ title, type, summary, facts, decisions, fixes, constraints, files }, project, this.model, memory.repo, config.locale);
         if (this.store.get(memory.id)?.state === "retracted") return;
+        const context = { project_name: project.name, policy_version: project.policy_version,
+          ...("detail" in verdict && verdict.detail ? { decision_detail: verdict.detail } : {}) };
         if (verdict.decision === "local") {
-          this.store.update(memory.id, { state: "local_only", reason: verdict.reason, approved: null, next_retry: null }, phase);
+          this.store.update(memory.id, { state: "local_only", reason: verdict.reason, approved: null, next_retry: null }, phase, context);
           return;
         }
         payload = sharedMemorySchema.parse({
           ...verdict.memory, client_memory_id: memory.id, repo: memory.repo, branch: memory.branch, commit: memory.commit,
           agent: memory.agent, created_at: memory.created_at, policy_version: project.policy_version,
         });
-        this.store.update(memory.id, { state: "approved", reason: verdict.reason, approved: payload, next_retry: null }, phase);
+        this.store.update(memory.id, { state: "approved", reason: verdict.reason, approved: payload, next_retry: null }, phase, context);
       }
       payload = sharedMemorySchema.parse(redactValue({ ...payload, files: payload.files.filter(safeFile) }));
       if (privacyReason(payload)) throw new AppError("model_unsafe_output");

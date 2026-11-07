@@ -170,8 +170,21 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     void processQueue();
     return c.json({ ok: true });
   });
+  app.post("/api/local/memories/:id/reclassify", c => {
+    const memory = store.get(z.uuid().parse(c.req.param("id")));
+    if (!memory) throw new AppError("not_found", 404);
+    if (memory.state !== "local_only" || memory.remote_id || store.meta(`manual_share:${memory.id}`)
+      || !["not_project_relevant", "insufficient_context", "private", "sensitive"].includes(memory.reason)) throw new AppError("invalid_input");
+    if (!store.claim(memory.id)) throw new AppError("conflict", 409);
+    try { store.update(memory.id, { state: "pending_classification", reason: "reclassification_requested", approved: null, attempts: 0, next_retry: null }); }
+    finally { store.release(memory.id); }
+    void processQueue();
+    return c.json({ ok: true });
+  });
   app.post("/api/local/memories/:id/retract", async c => {
-    await services().engine.retract(z.uuid().parse(c.req.param("id")));
+    const id = z.uuid().parse(c.req.param("id"));
+    if (store.meta(`manual_share:${id}`)) throw new AppError("share_pending", 409);
+    await services().engine.retract(id);
     return c.json({ ok: true });
   });
   app.put("/api/local/memories/:id/review", async c => {
@@ -179,7 +192,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     const review = store.review(z.uuid().parse(c.req.param("id")), body);
     return c.json({ review });
   });
-  mountAccount(app, dir);
+  mountAccount(app, dir, fetch, store);
   mountUi(app);
   return { app, processQueue };
 }

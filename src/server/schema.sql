@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS memories (
   repo TEXT NOT NULL,
   branch TEXT NOT NULL,
   commit_sha TEXT NOT NULL,
-  agent TEXT NOT NULL CHECK (agent IN ('claude','codex')),
+  agent TEXT NOT NULL CHECK (agent IN ('claude','codex','manual')),
   content JSONB NOT NULL,
   policy_version INTEGER NOT NULL,
   created_at BIGINT NOT NULL,
@@ -70,6 +70,8 @@ CREATE TABLE IF NOT EXISTS memories (
   UNIQUE (device_id,client_memory_id)
 );
 CREATE INDEX IF NOT EXISTS memories_project_date ON memories(project_id,created_at DESC);
+ALTER TABLE memories DROP CONSTRAINT IF EXISTS memories_agent_check;
+ALTER TABLE memories ADD CONSTRAINT memories_agent_check CHECK (agent IN ('claude','codex','manual'));
 CREATE TABLE IF NOT EXISTS memory_reviews (
   memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
   content JSONB NOT NULL,
