@@ -44,7 +44,10 @@ a.primary:hover, a.secondary:hover { text-decoration: none; }
 .brand img { width: 30px; height: 30px; border-radius: 6px; }
 .sidebar .brand { color: #27272a; padding: 0 9px; }
 .workspace-label { font-size: 11px; font-weight: 500; color: #71717a; margin: 32px 11px 11px; }
-.project-picker { display: flex; gap: 9px; align-items: center; margin: 0 2px 22px; background: #fff; border: 1px solid #e1e1e7; border-radius: 6px; padding: 0 10px; color: #71717a; box-shadow: 0 1px 2px #18181b03; }
+.project-picker { display: block; margin: 0 2px 22px; background: #fff; border: 1px solid #e1e1e7; border-radius: 6px; padding: 8px 10px 7px; color: #71717a; box-shadow: 0 1px 2px #18181b03; }
+.project-picker-label { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 10px; color: #80808a; }
+.project-picker-label span { white-space: nowrap; }
+.scope-note { margin: -5px 0 18px; padding: 10px 12px; border: 1px solid var(--line); background: var(--soft); color: var(--muted); font-size: 12px; line-height: 1.7; }
 .project-picker select { appearance: none; border: 0; box-shadow: none; padding: 9px 0; font-size: 13px; font-weight: 500; color: #3f3f46; background: transparent; }
 .project-picker option { color: #23262d; background: #fff; }
 .project-picker svg { flex-shrink: 0; }
@@ -234,6 +237,12 @@ td small { display: block; margin-top: 5px; color: #687585; max-width: 280px; ov
 .onboarding-steps button { justify-content: flex-start; padding: 13px 12px; border: 1px solid #e4e4e9; border-radius: 6px; background: #fff; color: #62626c; min-width: 0; text-align: left; }
 .onboarding-steps button:hover:enabled { border-color: #b8cebf; background: #f6faf7; }
 .onboarding-steps button:disabled { opacity: 1; color: #909099; background: #fafafa; border-color: #ededf0; }
+.onboarding-choice { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.onboarding-choice button { display: grid; grid-template-columns: 20px minmax(0,1fr) 16px; align-items: center; column-gap: 9px; row-gap: 6px; }
+.onboarding-choice button strong { min-width: 0; }
+.onboarding-choice button small { grid-column: 2 / 3; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.onboarding-steps.onboarding-choice button>svg:not(:last-child) { display: block; }
+.onboarding-choice button>svg:last-child { grid-column: 3; grid-row: 1; }
 .onboarding-number { display: grid; place-items: center; width: 23px; height: 23px; flex-shrink: 0; background: #edf1f6; border-radius: 50%; font-size: 11px; color: #4c647b; }
 .onboarding-number.done { background: #deeee5; color: #357857; }
 .onboarding-steps strong { flex: 1; font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
@@ -337,6 +346,7 @@ td small { display: block; margin-top: 5px; color: #687585; max-width: 280px; ov
   .onboarding-heading { align-items: flex-start; }
   .onboarding-heading h2 { font-size: 15px; }
   .onboarding-steps { grid-template-columns: 1fr; gap: 9px; }
+  .onboarding-choice { grid-template-columns: 1fr; }
   .onboarding-steps button { min-height: 47px; padding: 10px 12px; }
   .onboarding-steps button>svg:not(:last-child) { display: block; }
   .guide-header { padding: 18px; flex-wrap: wrap; gap: 17px; }

@@ -65,6 +65,8 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await page.getByRole("button", { name: "创建管理员账号", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目记忆", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "准备你的第一个项目", exact: true })).toBeVisible();
+  await expect(page.getByText("项目协作", { exact: true })).toBeVisible();
+  await expect(page.getByText("团队管理", { exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "成员", exact: true }).click();
   await expect(page.getByRole("cell", { name: "test-admin@example.test", exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "项目", exact: true }).click();
@@ -113,6 +115,7 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   expect(upload.status()).toBe(200);
   await page.getByRole("navigation").getByRole("button", { name: "项目记忆", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目隔离由服务端统一校验" })).toBeVisible();
+  await expect(page.locator(".memory-row").first().locator(".status")).toHaveText("已共享");
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.screenshot({ path: join(output, "team-desktop-zh.png"), fullPage: true });
   await page.getByLabel("搜索记忆").fill("持久化重试");
@@ -159,6 +162,13 @@ test("local dashboard, private note, queue, settings and locale persistence", as
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(localUrl);
   await expect(page.getByRole("heading", { name: "本机私有", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "选择使用方式", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /仅本机使用/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /加入团队协作/ })).toBeVisible();
+  await page.setViewportSize({ width: 768, height: 900 });
+  await expect(page.locator(".onboarding-choice button").first().locator("svg").first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await expect(page.locator(".memory-row")).toHaveCount(2);
   await page.screenshot({ path: join(output, "local-desktop-zh.png"), fullPage: true });
   await page.getByRole("button", { name: "新增记忆", exact: true }).click();
@@ -212,6 +222,8 @@ test("local dashboard, private note, queue, settings and locale persistence", as
   await expect(page.getByRole("heading", { name: "项目隔离由服务端统一校验", exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "上传队列", exact: true }).click();
   await expect(page.getByRole("heading", { name: "上传队列", exact: true })).toBeVisible();
+  await expect(page.getByText("本机记忆范围", { exact: true })).toBeVisible();
+  await expect(page.getByText("队列中的内容仍保存在本机", { exact: false })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
   await expect(page.getByLabel("团队服务地址")).toBeVisible();
   await expect(page.locator("input[name=device_key]")).toHaveCount(0);
@@ -604,6 +616,9 @@ test("team account filters, destructive retries and slow request cancellation us
   await dialog.getByLabel("邮箱", { exact: true }).fill("filter-account@example.test");
   await dialog.getByLabel("密码", { exact: true }).fill(password);
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(dialog).toContainText("将 账号筛选验收 加入项目");
+  await dialog.locator("select[name=project_id]").selectOption({ label: "星记验收项目" });
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.locator("dialog")).toHaveCount(0);
   const accounts = page.locator(".accounts-section");
   await accounts.getByLabel("搜索团队账号").fill("filter-account@example.test");
@@ -759,10 +774,15 @@ test("account CRUD and live permission changes update two signed-in clients with
   await dialog.getByLabel("邮箱", { exact: true }).fill("live-member@example.test");
   await dialog.getByLabel("密码", { exact: true }).fill(password);
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(dialog).toContainText("将 实时权限成员 加入项目");
+  await dialog.locator("select[name=project_id]").selectOption({ label: "星记验收项目" });
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   const headers = { Origin: teamUrl }, accounts = page.locator(".accounts-section");
   const users = (await (await page.request.get(`${teamUrl}/api/users`)).json()).users;
   const account = users.find((u: any) => u.email === "live-member@example.test");
+  const assignedProjects = (await (await page.request.get(`${teamUrl}/api/projects`)).json()).projects;
+  await page.request.delete(`${teamUrl}/api/projects/${assignedProjects[0].id}/members/${account.id}`, { headers });
   const project = await (await page.request.post(`${teamUrl}/api/projects`, { headers, data: { name: "实时授权项目" } })).json();
   await page.request.post(`${teamUrl}/api/projects/${project.id}/repos`, { headers, data: { repo: "github.com/live-member/app" } });
   await page.request.post(`${teamUrl}/api/projects/${project.id}/members`, { headers, data: { user_id: account.id } });

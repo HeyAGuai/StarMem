@@ -348,6 +348,7 @@ function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [createdAccount, setCreatedAccount] = useState<{ id: string; name: string } | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [selected, setSelected] = useState<Memory | null>(null);
   const [issuedKey, setIssuedKey] = useState("");
@@ -621,7 +622,11 @@ function App() {
   function createAccount() {
     setDialog({ title: t("createAccount"), fields: [nameField(), { name: "email", label: t("email"), type: "email", required: true },
       { name: "password", label: t("password"), type: "password", required: true, minLength: 12, maxLength: 128, placeholder: t("passwordHint") },
-      { name: "role", label: t("role"), options: roleOptions, value: "member" }], submit: data => mutate("/api/users", data) });
+      { name: "role", label: t("role"), options: roleOptions, value: "member" }], submit: async data => {
+        const result = await api("/api/users", data);
+        setCreatedAccount({ id: result.id, name: String(data.name) });
+        changed();
+      } });
   }
   function editAccount(account: any) {
     setDialog({ title: t("editAccount"), fields: [
@@ -690,9 +695,10 @@ function App() {
     ...(user ? [{ key: "queue", icon: Upload, label: "queue" }] : []), { key: "settings", icon: Settings2, label: "settings" },
   ] : [
     { key: "memories", icon: FileText, label: "memories" }, { key: "projects", icon: FolderGit2, label: "projects" },
-    ...(user?.role === "admin" || projectAdmin ? [{ key: "repositories", icon: GitBranch, label: "repositories" }, { key: "members", icon: Users, label: "members" }] : []),
-    { key: "conflicts", icon: ShieldCheck, label: "conflicts" }, { key: "work", icon: Check, label: "workItems" },
-    { key: "integrations", icon: Globe2, label: "integrations" }, ...(user?.role === "admin" ? [{ key: "devices", icon: KeyRound, label: "devices" }] : []),
+    { key: "conflicts", icon: ShieldCheck, label: "conflicts", group: "projectWork" }, { key: "work", icon: Check, label: "workItems" },
+    { key: "integrations", icon: Globe2, label: "integrations" },
+    ...(user?.role === "admin" || projectAdmin ? [{ key: "repositories", icon: GitBranch, label: "repositories", group: "manage" }, { key: "members", icon: Users, label: "members" }] : []),
+    ...(user?.role === "admin" ? [{ key: "devices", icon: KeyRound, label: "devices", group: "teamManagement" }] : []),
     ...(projectAdmin ? [{ key: "audit", icon: ShieldCheck, label: "audit" }, { key: "settings", icon: Settings2, label: "settings" }] : []),
   ];
   const stats = localMemory && view !== "settings" ? localStats : local?.stats || {};
@@ -723,12 +729,14 @@ function App() {
     : !isLocal && !user ? <><div className="login-language">{language}</div><Login setup={!!info.setup_required} tokenRequired={info.setup_token_required !== false} onLogin={() => { setAuthResolved(false); changed(); }} /></>
     : <div className="app-shell">
       <aside className={`sidebar ${mobileNav ? "mobile-open" : ""}`}><Brand /><div className="workspace-label">{workspaceLabel}</div>
-        {isLocal && ["memories", "queue"].includes(view) && <div className="project-picker"><FolderGit2 size={15} /><SelectControl label={t("localProject")} value={localProjectId}
+        {isLocal && ["memories", "queue"].includes(view) && <div className="project-picker">
+          <div className="project-picker-label"><Laptop size={15} /><span>{t("localScope")}</span></div><SelectControl label={t("localProject")} value={localProjectId}
           options={[{ value: "", label: t("allLocalProjects") }, ...localProjects.map(p => ({ value: p.id, label: localProjectLabel(p) }))]} onChange={selectLocalProject} searchable /></div>}
-        {(!isLocal || sharedView) && <div className="project-picker"><FolderGit2 size={15} /><SelectControl label={t("project")} value={projectId}
+        {(!isLocal || sharedView) && <div className="project-picker">
+          <div className="project-picker-label"><Users size={15} /><span>{t("teamScope")}</span></div><SelectControl label={t("project")} value={projectId}
           options={projects.length ? projects.map(p => ({ value: p.id, label: p.name })) : [{ value: "", label: t("noProject") }]} onChange={selectProject} searchable /></div>}
-        <nav aria-label={t("overview")}>{nav.map(({ key, icon: Icon, label }) => <div className="nav-item" key={key}>
-          {!isLocal && key === "repositories" && <div className="nav-group">{t("manage")}</div>}
+        <nav aria-label={t("overview")}>{nav.map(({ key, icon: Icon, label, group }) => <div className="nav-item" key={key}>
+          {!isLocal && group && <div className="nav-group">{t(group)}</div>}
           <button className={view === key ? "nav-active" : ""} onClick={() => navigate(key)} aria-current={view === key ? "page" : undefined}>
           <Icon size={17} /><span>{t(label)}</span>{key === "queue" && stats.failed_retrying > 0 && <span className="nav-count">{number(stats.failed_retrying, locale)}</span>}</button></div>)}</nav>
         <div className="sidebar-bottom"><a className="sidebar-help" href="#guide"><BookOpen size={17} />{t("guide")}<ArrowUpRight size={14} /></a><div className="sidebar-status"><span className="live-dot" />{t(isLocal ? "footerLocal" : "footerTeam")}</div>
@@ -761,17 +769,18 @@ function App() {
         {notice && <div role="status" className="toast"><Check size={16} />{t(notice)}<IconButton title={t("close")} onClick={() => setNotice("")}><X size={15} /></IconButton></div>}
         {sharedView && !user && <Empty title={t("loginTeam")} detail={t("localLoginHint")}><button className="primary" onClick={() => { setLoginTarget("shared"); setAccountLogin(true); }}>{t("signIn")}</button></Empty>}
         {(isLocal ? !!local : !loading) && view === "memories" && !search && (isLocal ? !local?.model_configured || !local?.account : !project || project.repo_count === 0) &&
-          <section className="onboarding" aria-label={t("getStarted")}><div className="onboarding-heading"><div><span className="eyebrow">{t("getStarted")}</span><h2>{t(isLocal ? "connectWorkspace" : "prepareProject")}</h2></div><a href="#guide">{t("readGuide")}<ArrowUpRight size={14} /></a></div>
-            <div className="onboarding-steps">{(isLocal ? [
-              { title: "teamConnection", done: !!local?.account, action: () => guard(() => { setLoginTarget("shared"); setAccountLogin(true); }), icon: Users },
-              { title: "model", done: !!local?.model_configured, action: () => navigate("settings"), icon: Laptop },
-              { title: "agentSetup", done: false, action: () => navigate("guide"), icon: BookOpen },
-            ] : [
+          <section className="onboarding" aria-label={t("getStarted")}><div className="onboarding-heading"><div><span className="eyebrow">{t("getStarted")}</span><h2>{t(isLocal ? "chooseUsageMode" : "prepareProject")}</h2></div><a href="#guide">{t("readGuide")}<ArrowUpRight size={14} /></a></div>
+            {isLocal ? <div className="onboarding-steps onboarding-choice">
+              <button onClick={() => navigate("settings")}><Laptop size={17} /><strong>{t("localOnlyPath")}</strong><small>{t("localOnlyPathHint")}</small><ArrowRight size={16} /></button>
+              <button onClick={() => user ? navigate("settings") : guard(() => { setLoginTarget("shared"); setAccountLogin(true); })}><Users size={17} /><strong>{t("teamPath")}</strong><small>{t(user ? "teamPathConnectedHint" : "teamPathHint")}</small><ArrowRight size={16} /></button>
+            </div> : <div className="onboarding-steps">{[
               { title: "newProject", done: !!project, action: user?.role === "admin" ? createProject : undefined, icon: FolderGit2 },
               { title: "addRepo", done: !!project?.repo_count, action: projectAdmin ? () => navigate("repositories") : undefined, icon: GitBranch },
               { title: "addMember", done: (project?.member_count || 0) > 1, action: projectAdmin ? () => navigate("members") : undefined, icon: Users },
-            ]).map(({ title, done, action, icon: Icon }, i) => <button key={title} disabled={done || !action} onClick={action}><span className={`onboarding-number ${done ? "done" : ""}`}>{done ? <Check size={16} /> : i + 1}</span><Icon size={17} /><strong>{t(title)}</strong>{!done && <ArrowRight size={16} />}</button>)}</div></section>}
+            ].map(({ title, done, action, icon: Icon }, i) => <button key={title} disabled={done || !action} onClick={action}><span className={`onboarding-number ${done ? "done" : ""}`}>{done ? <Check size={16} /> : i + 1}</span><Icon size={17} /><strong>{t(title)}</strong>{!done && <ArrowRight size={16} />}</button>)}</div>}
+          </section>}
         {["memories", "shared", "queue"].includes(view) && (!sharedView || !!user) && <>
+          {isLocal && view === "queue" && <p className="scope-note">{t("queueScopeHint")}</p>}
           <div className="stats-band">{(localMemory ? [
             ["totalMemories", localTotal, FileText], ["sharedMemories", stats.uploaded || 0, Upload],
             ["pending", (stats.pending_classification || 0) + (stats.approved || 0), ListFilter], ["localOnly", stats.local_only || 0, LockKeyhole],
@@ -813,9 +822,9 @@ function App() {
           noMatches}
         {!isLocal && !loading && !error && view === "projects" && (displayedProjects.length ? <div className="table-scroll"><table><thead><tr><th>{t("project")}</th><th>{t("sharedMemories")}</th><th>{t("repoCount")}</th><th>{t("memberCount")}</th><th>{t("role")}</th><th /></tr></thead>
           <tbody>{displayedProjects.map(p => <tr key={p.id}><td><strong>{p.name}</strong><small>{p.description}</small></td><td>{number(p.memory_count, locale)}</td><td>{number(p.repo_count, locale)}</td><td>{number(p.member_count, locale)}</td><td>{t(p.member_role)}</td>
-            <td><IconButton title={t("viewAll")} onClick={() => { selectProject(p.id); navigate("memories"); }}><ArrowRight size={17} /></IconButton></td></tr>)}</tbody></table></div> : projects.length ? noMatches : <Empty title={t("noProject")} detail={t("noProjectDetail")}>{user?.role === "admin" && <button className="primary" onClick={createProject}><Plus size={16} />{t("newProject")}</button>}</Empty>)}
+            <td><IconButton title={t("viewAll")} onClick={() => { selectProject(p.id); navigate("memories"); }}><ArrowRight size={17} /></IconButton></td></tr>)}</tbody></table></div> : projects.length ? noMatches : <Empty title={t("noProject")} detail={t(user?.role === "admin" ? "noProjectDetail" : "noAssignedProjectDetail")}>{user?.role === "admin" && <button className="primary" onClick={createProject}><Plus size={16} />{t("newProject")}</button>}</Empty>)}
         {!isLocal && !loading && !error && view === "repositories" && (displayedRecords.length ? <div className="table-scroll"><table><thead><tr><th>{t("repository")}</th><th>{t("project")}</th><th>{t("proxy")}</th><th /></tr></thead><tbody>
-          {displayedRecords.map(r => <tr key={r.repo}><td><span className="cell-with-icon"><GitBranch size={17} /><code>{r.repo}</code></span></td><td>{project?.name}</td><td><Status state={r.proxy_configured ? "configured" : "unconfigured"} /></td><td>{projectAdmin && <span className="row-actions"><IconButton title={t("editRepoProxy")} onClick={() => editRepoProxy(r)}><Pencil size={16} /></IconButton><IconButton title={t("remove")} onClick={() => setConfirmation({ title: t("confirmRemove"), body: `${r.repo} · ${t("removeRepoImpact")}`, action: () => mutate(`/api/projects/${projectId}/repos`, { repo: r.repo }, "DELETE") })}><Trash2 size={16} /></IconButton></span>}</td></tr>)}</tbody></table></div> : !records.length && <Empty title={t("noRepos")} detail={t("noReposDetail")} />)}
+          {displayedRecords.map(r => <tr key={r.repo}><td><span className="cell-with-icon"><GitBranch size={17} /><code>{r.repo}</code></span></td><td>{project?.name}</td><td><Status state={r.proxy_configured ? "configured" : "unconfigured"} /></td><td>{projectAdmin && <span className="row-actions"><IconButton title={t("editRepoProxy")} onClick={() => editRepoProxy(r)}><Pencil size={16} /></IconButton><IconButton title={t("remove")} onClick={() => setConfirmation({ title: t("confirmRemove"), body: `${r.repo} · ${t("removeRepoImpact")}`, action: () => mutate(`/api/projects/${projectId}/repos`, { repo: r.repo }, "DELETE") })}><Trash2 size={16} /></IconButton></span>}</td></tr>)}</tbody></table></div> : !records.length && <Empty title={t("noRepos")} detail={t("noReposDetail")}>{projectAdmin && <button className="primary" onClick={addRepo}><Plus size={16} />{t("addRepo")}</button>}</Empty>)}
         {!isLocal && !loading && !error && view === "members" && <>
           {displayedRecords.length ? <div className="table-scroll"><table><thead><tr><th>{t("member")}</th><th>{t("email")}</th><th>{t("role")}</th><th>{t("createdAt")}</th><th /></tr></thead><tbody>
             {displayedRecords.map(r => <tr key={r.id}><td><span className="cell-with-icon"><span className="avatar">{r.name.slice(0, 1)}</span><strong>{r.name}</strong></span></td><td>{r.email}</td><td>{t(r.role)}</td><td>{formatDate(r.joined_at, locale)}</td><td>{projectAdmin && r.id !== user?.id && <IconButton title={t("remove")} onClick={() => setConfirmation({ title: t("confirmRemove"), body: `${r.name} · ${t("removeMemberImpact")}`, action: () => mutate(`/api/projects/${projectId}/members/${r.id}`, undefined, "DELETE") })}><Trash2 size={16} /></IconButton>}</td></tr>)}
@@ -842,7 +851,20 @@ function App() {
           : project && (projectAdmin ? <ProjectSettings key={project.id} project={project} changed={changed} dirty={setDirty} /> : <Empty title={t("forbidden")} />))}
       </main><footer className="page-footer"><span>StarMem</span><span>{t(isLocal ? "footerLocal" : "footerTeam")}</span></footer></div>
     </div>}
-    <DialogPresence>{dialog && <FormDialog dialog={dialog} close={() => setDialog(null)} />}</DialogPresence>
+    <DialogPresence>{dialog
+      ? <FormDialog key="form" dialog={dialog} close={() => setDialog(null)} />
+      : createdAccount && <FormDialog key="assign-account" dialog={{
+        title: t("assignNewAccount", { name: createdAccount.name }),
+        fields: [
+          { name: "project_id", label: t("project"), value: projectId, required: true, hint: t("assignAccountHint"), options: projects.map(p => ({ value: p.id, label: p.name })) },
+          { name: "role", label: t("role"), options: roleOptions, value: "member" },
+        ],
+        submit: async data => {
+          await api(`/api/projects/${String(data.project_id)}/members`, { user_id: createdAccount.id, role: data.role });
+          setCreatedAccount(null);
+          changed();
+        },
+      }} close={() => setCreatedAccount(null)} />}</DialogPresence>
     <DialogPresence>{confirmation && <ConfirmDialog value={confirmation} close={() => setConfirmation(null)} changed={changed} />}</DialogPresence>
     <DialogPresence>{selected && <Detail key={`${localMemory}-${selected.id}`} memory={selected} isLocal={localMemory} teamPrefix={teamPrefix} open={setSelected} close={() => setSelected(null)} canRetract={localMemory ? selected.state === "uploaded" : projectAdmin || selected.user_id === user?.id}
       signedIn={!!user} accessVersion={accessVersion} changed={changed}
