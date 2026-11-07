@@ -143,7 +143,9 @@ Each new batch is limited to 8,000 UTF-8 bytes, preserving the start and end of 
 If fewer than half the input tokens keep hitting the cache, or cache usage is missing, subsequent
 requests use at most 4,000 UTF-8 bytes of recent observations instead of raw tool history.
 Fresh prefixes get one warm-up reuse opportunity before another compaction.
-Compaction preserves privacy markers. Upstream cache hits are not guaranteed.
+Privacy checks do not inherit session markers. Paths, contact details and environment-file
+information are redacted before classification; credentials and explicit private content
+remain blocked. Upstream cache hits are not guaranteed.
 Run `bun scripts/verify-model-cache.ts --live` for three paid synthetic requests that print only usage.
 
 ## 6. Troubleshooting

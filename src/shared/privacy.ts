@@ -9,7 +9,7 @@ const sensitivePatterns: Array<[string, RegExp]> = [
   ["env_content", /(?:^|[\/\\\s"'`])\.env(?:[.\s/\\"'`]|$)|(?:^|\n)\s*[A-Z][A-Z0-9_]{2,}\s*=\s*[^\n]+/m],
   ["personal_information", /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i],
   ["personal_information", /(?:\+?86[- ]?)?1[3-9]\d{9}\b|\b\d{3}[- ]\d{3}[- ]\d{4}\b|\b\d{17}[\dXx]\b/],
-  ["absolute_path", /(?:\/(?:Users|home|root|var|tmp|etc|opt|private|Volumes)\/|[A-Za-z]:\\|\\\\[A-Za-z0-9])/],
+  ["absolute_path", /(?:\/(?:Users|home|root|var|tmp|etc|opt|private|Volumes)\/|[A-Za-z]:\\|\\\\[A-Za-z0-9])[^\s"'`<>|,;)}\]]*/],
   ["raw_content", /"(?:tool_output|tool_response|raw_prompt|transcript|terminal_log)"\s*:|<(?:tool_output|user_prompt|transcript)>/i],
 ];
 
@@ -18,13 +18,19 @@ export function privacyReason(value: unknown): string | null {
   return sensitivePatterns.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
 }
 
+export function blockingPrivacyReason(value: unknown): string | null {
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return sensitivePatterns.find(([reason, pattern]) =>
+    ["private_content", "secret_detected", "raw_content"].includes(reason) && pattern.test(text))?.[0] ?? null;
+}
+
 export function safeFile(file: string): boolean {
   return !!file && !file.startsWith("/") && !/^[A-Za-z]:/.test(file) &&
     !file.split(/[\/\\]/).includes("..") && !privacyReason(file);
 }
 
 export function redactCapture(text: string): { text: string; blocked: boolean } {
-  const blocked = privacyReason(text) !== null;
+  const blocked = blockingPrivacyReason(text) !== null;
   let clean = text.replace(/<private\b[^>]*>[\s\S]*?(?:<\/private\s*>|$)/gi, "[REDACTED]");
   clean = clean.replace(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?(?:-----END [^-]+-----|$)/g, "[REDACTED]");
   for (const [reason, pattern] of sensitivePatterns) {

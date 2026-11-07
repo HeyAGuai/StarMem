@@ -13,6 +13,7 @@ import { publicOrigin } from "./origin.ts";
 import { gitCommitUrl, gitFileUrl } from "../shared/git.ts";
 import { fetchCommit, gitIntegration } from "./git.ts";
 import { decryptProxyCredentials, encryptProxyCredentials } from "./proxy.ts";
+import { memoryQuerySchema, type MemoryQuery } from "../shared/memory-query.ts";
 
 const accountSchema = z.object({ email: z.email().max(200).transform(v => v.toLowerCase()), name: z.string().min(1).max(80), password: z.string().min(12).max(128) });
 const idSchema = z.uuid();
@@ -312,10 +313,9 @@ export function createTeamApp(db: Sql) {
     const user = await authenticate(c, db, true);
     const id = inputId(c.req.param("id"));
     await requireProject(db, user, id);
-    const q = (c.req.query("q") || "").slice(0, 200);
     const repo = c.req.query("repo") || "";
-    const offset = z.coerce.number().int().min(0).max(100000).parse(c.req.query("offset") || "0");
-    return c.json(await searchProject(db, id, q, repo, offset));
+    const query = memoryQuerySchema.parse(c.req.query());
+    return c.json(await searchProject(db, id, query.q, repo, query.offset, query.limit, query, user.id));
   });
   app.get("/api/memories/:id/sources", async c => {
     const user = await authenticate(c, db, true);
@@ -592,14 +592,25 @@ export async function resolveProject(db: Sql, user: Identity, repo: string): Pro
   return { ...project, joined_at: Number(project.joined_at), repos: repos.map(r => r.repo) };
 }
 
-export async function searchProject(db: Sql, id: string, q = "", repo = "", offset = 0, limit = 50) {
+export async function searchProject(db: Sql, id: string, q = "", repo = "", offset = 0, limit = 50,
+  options: Partial<MemoryQuery> = {}, userId = "") {
+  const query = memoryQuerySchema.parse(options);
   const pattern = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
-  const condition = "m.project_id=$1 AND ($2='' OR m.content::text ILIKE $3 ESCAPE '\\') AND ($4='' OR m.repo=$4)";
-  const [count] = await db.query(`SELECT count(*)::int AS total FROM memories m WHERE ${condition}`, [id, q, pattern, repo]);
+  const condition = `m.project_id=$1 AND ($2='' OR m.content::text ILIKE $3 ESCAPE '\\') AND ($4='' OR m.repo=$4)
+    AND ($5='' OR m.content->>'type'=$5)
+    AND ($6='' OR COALESCE(r.content->>'validity','active')=$6)
+    AND ($7<>'review' OR COALESCE(r.content->>'validity','active')='needs_review')
+    AND ($7<>'mine' OR m.user_id=$8)
+    AND ($7<>'recent' OR m.created_at>=$9)`;
+  const params = [id, q, pattern, repo, query.type, query.validity, query.tab, userId, Date.now() - 7 * 86400000];
+  const [count] = await db.query(`SELECT count(*)::int AS total FROM memories m
+    LEFT JOIN memory_reviews r ON r.memory_id=m.id WHERE ${condition}`, params);
+  const order = query.sort === "updated" ? "COALESCE((r.content->>'reviewed_at')::bigint,m.created_at) DESC"
+    : `m.created_at ${query.sort === "oldest" ? "ASC" : "DESC"}`;
   const rows = await db.query(`SELECT m.id,m.content,m.repo,m.branch,m.commit_sha,m.agent,m.user_id,m.created_at,r.content AS review,
     m.uploaded_at,u.name AS author,d.name AS device FROM memories m JOIN users u ON u.id=m.user_id
     JOIN devices d ON d.id=m.device_id LEFT JOIN memory_reviews r ON r.memory_id=m.id
-    WHERE ${condition} ORDER BY m.created_at DESC,m.id LIMIT $5 OFFSET $6`, [id, q, pattern, repo, limit, offset]);
+    WHERE ${condition} ORDER BY ${order},m.id LIMIT $10 OFFSET $11`, [...params, limit, offset]);
   const sources = await loadSources(db, rows.map(row => row.id));
   return { total: count.total, memories: rows.map(r => ({ ...r.content, ...Object.fromEntries(Object.entries(r).filter(([key]) => key !== "content")), review: r.review || defaultReview, sources: sources.get(r.id) || [], created_at: Number(r.created_at), uploaded_at: Number(r.uploaded_at) })) };
 }

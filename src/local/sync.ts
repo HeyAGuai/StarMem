@@ -99,7 +99,7 @@ export class SyncEngine {
       if (!payload || payload.policy_version !== project.policy_version) {
         phase = "classification";
         const { title, type, summary, facts, decisions, fixes, constraints, files } = memory;
-        const verdict = await classify({ title, type, summary, facts, decisions, fixes, constraints, files }, project, this.model, memory.repo);
+        const verdict = await classify({ title, type, summary, facts, decisions, fixes, constraints, files }, project, this.model, memory.repo, config.locale);
         if (this.store.get(memory.id)?.state === "retracted") return;
         if (verdict.decision === "local") {
           this.store.update(memory.id, { state: "local_only", reason: verdict.reason, approved: null, next_retry: null }, phase);

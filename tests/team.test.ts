@@ -185,6 +185,25 @@ describe("sharing, recall and physical retraction", () => {
     const wildcard = await (await request("/v1/team/search", { key: memberKey, body: { repo: "github.com/team/app", q: "%" } })).json();
     expect(wildcard.total).toBe(0);
   });
+  test("browser memory filters count all matches before pagination and preserve project boundaries", async () => {
+    const prefix = "Filter verification";
+    const first = await upload({ title: `${prefix} first`, type: "feature", created_at: Date.now() });
+    const second = await upload({ title: `${prefix} second`, type: "feature", created_at: Date.now() + 1 });
+    const ids = [(await first.json()).results[0].id, (await second.json()).results[0].id];
+    await request(`/api/memories/${ids[1]}/review`, { cookie: memberCookie, method: "PUT",
+      body: { validity: "needs_review", evidence: "proposal", stage: "unknown", note: "" } });
+    const path = `/api/projects/${projectId}/memories?q=${encodeURIComponent(prefix)}&type=feature&sort=oldest&limit=1`;
+    const one = await (await request(path, { cookie: memberCookie })).json();
+    expect(one.total).toBe(2); expect(one.memories[0].id).toBe(ids[0]);
+    const two = await (await request(`${path}&offset=1`, { cookie: memberCookie })).json();
+    expect(two.memories[0].id).toBe(ids[1]);
+    const review = await (await request(`${path}&validity=needs_review`, { cookie: memberCookie })).json();
+    expect(review.total).toBe(1); expect(review.memories[0].id).toBe(ids[1]);
+    const mine = await (await request(`${path}&tab=mine`, { cookie: adminCookie })).json();
+    expect(mine.total).toBe(0);
+    expect((await request(path, { cookie: outsiderCookie })).status).toBe(403);
+    for (const id of ids) await request(`/api/memories/${id}/retract`, { cookie: memberCookie, body: {} });
+  });
   test("a member of two projects gets only the repository-selected project's memories", async () => {
     await request(`/api/projects/${otherId}/members`, { cookie: adminCookie, body: { user_id: memberId } });
     try {

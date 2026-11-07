@@ -10,8 +10,9 @@ import { LocalStore } from "../src/local/store.ts";
 import { normalizeHook, observeSession } from "../src/local/observer.ts";
 import { readConfig } from "../src/local/config.ts";
 import { TeamClient, SyncEngine } from "../src/local/sync.ts";
+import { privacyReason } from "../src/shared/privacy.ts";
 
-test.each(["claude", "codex"])("%s: hook -> upstream summary -> classify -> upload -> brief -> retract", async agent => {
+test.each(["claude", "codex"])("%s: recoverable metadata -> sanitized summary -> classify -> upload -> brief -> retract", async agent => {
   const dir = mkdtempSync(join(tmpdir(), "starmem-pipeline-"));
   const db = embeddedDatabase();
   const store = new LocalStore(join(dir, "data"));
@@ -30,23 +31,31 @@ test.each(["claude", "codex"])("%s: hook -> upstream summary -> classify -> uplo
     await db.query("INSERT INTO repositories VALUES ('github.com/fixture/pipeline',$1)", [projectId]);
     const app = createTeamApp(db);
     const team = new TeamClient("http://localhost", key, ((url: any, init: any) => app.request(url, init)) as any);
-    const raw = { session_id: "fixture-session", cwd: dir, hook_event_name: "Stop", last_assistant_message: "Verified a repository-scoped authorization fix." };
+    const raw = { session_id: "fixture-session", cwd: dir, hook_event_name: "Stop", last_assistant_message: "Verified a repository-scoped authorization fix in /Users/test/project with .env.local for person@example.test" };
     const hook = normalizeHook(agent, raw);
     store.capture(hook);
-    await observeSession(store, hook.session_id, async () => "<summary><request>Repository authorization</request><learned>Server authorization depends on repository membership.</learned><completed>Verified the permission boundary.</completed></summary>");
+    await observeSession(store, hook.session_id, async (_system, input) => {
+      expect(input).not.toContain("/Users/test/project");
+      expect(input).not.toContain("person@example.test");
+      return "<summary><request>Repository authorization</request><learned>Server authorization depends on repository membership.</learned><completed>Verified the permission boundary in /Users/test/project.</completed></summary>";
+    });
     const saved = store.list()[0];
     expect(saved.type).toBe("summary");
     expect(saved.repo).toBe("github.com/fixture/pipeline");
+    expect(saved.state).toBe("pending_classification");
+    expect(privacyReason(saved.summary)).toBeNull();
     const config = { ...readConfig(join(dir, "data")), connected_at: now };
     const engine = new SyncEngine(store, () => config, team, async () => JSON.stringify({
       decision: "share", reason: "project_knowledge", memory: {
-        title: saved.title, type: saved.type, summary: saved.summary, facts: saved.facts, decisions: [], fixes: [], constraints: [], files: [],
+        title: saved.title, type: saved.type, summary: `${saved.summary} Tested with .env.local for person@example.test`, facts: saved.facts, decisions: [], fixes: [], constraints: [], files: [],
       },
     }));
     await engine.tick();
     expect(store.get(saved.id)?.state).toBe("uploaded");
     const brief = await team.call("/v1/team/brief", { repo: saved.repo });
     expect(brief.brief.includes("Repository authorization")).toBe(true);
+    expect(brief.brief).not.toContain("person@example.test");
+    expect(brief.brief).not.toContain(".env.local");
     expect(brief.trust).toBe("reference_only");
     await engine.retract(saved.id);
     expect(store.get(saved.id)?.state).toBe("retracted");

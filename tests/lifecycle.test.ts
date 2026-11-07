@@ -72,7 +72,7 @@ test.each([false, true])("team authority prevents local uploaded copies returnin
   if (offline) expect(result.team_error).toBe("team_unavailable");
 });
 
-test("privacy history is explained without retaining event text in activity", async () => {
+test("privacy activity only considers the current batch without retaining event text", async () => {
   const { dir, store, app } = fixture();
   store.capture({ id: "private", session_id: "one", cwd: dir, agent: "codex", event: "PostToolUse", content: "<private>fictional-private-marker</private>" });
   await observeSession(store, "one", async () => '<skip_summary reason="noise"/>');
@@ -81,9 +81,10 @@ test("privacy history is explained without retaining event text in activity", as
   const response = await get(app, `/api/local/memories/${memory.id}/activity`);
   expect(response.status).toBe(200);
   const result = await response.json();
-  expect(result.activity.find((event: any) => event.kind === "privacy").privacy_scope).toBe("history");
+  expect(result.activity.find((event: any) => event.kind === "privacy").status).toBe("passed");
+  expect(result.activity.find((event: any) => event.kind === "privacy").privacy_scope).toBeUndefined();
   expect(JSON.stringify(result)).not.toContain("fictional-private-marker");
-  expect(memory.state).toBe("local_only");
+  expect(memory.state).toBe("pending_classification");
 });
 
 test("processing activity persists classification, failed upload and successful retry", async () => {
@@ -134,6 +135,16 @@ test.each(["event", "output"] as const)("privacy activity identifies %s and keep
   const activity = store.activity(memory.id).activity;
   expect(activity.find(event => event.kind === "privacy")?.privacy_scope).toBe(scope);
   expect(JSON.stringify(activity).includes("fictional-")).toBe(false);
+});
+
+test("private model output does not block an independent public observation in the same response", async () => {
+  const { dir, store } = fixture();
+  store.capture({ id: "one", session_id: "one", cwd: dir, agent: "codex", event: "Stop", content: "Verified project changes" });
+  const memories = await observeSession(store, "one", async () =>
+    "<observation><type>decision</type><title>Private decision</title><narrative><private>fictional-private-fact</private></narrative></observation>" +
+    "<observation><type>decision</type><title>Public decision</title><narrative>Use repository membership.</narrative></observation>");
+  expect(memories.find(memory => memory.title === "Private decision")?.state).toBe("local_only");
+  expect(memories.find(memory => memory.title === "Public decision")?.state).toBe("pending_classification");
 });
 
 test("upgrading an existing store preserves memories without inventing processing history", () => {

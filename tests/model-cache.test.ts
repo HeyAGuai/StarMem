@@ -174,7 +174,7 @@ test("a compacted cold prefix gets a warm turn so the next request can reuse it"
   expect(bodies[3].prompt_cache_key).toBe(bodies[2].prompt_cache_key);
 });
 
-test("upgrading legacy history compacts it before the first cold request without clearing privacy", async () => {
+test("upgrading legacy history compacts it without making subsequent observations private", async () => {
   const { entry, capture } = fixture();
   capture("legacy", "PostToolUse", "<private>fictional private fixture</private> large legacy raw history");
   await observeSession(entry.store, "one", async () =>
@@ -187,7 +187,8 @@ test("upgrading legacy history compacts it before the first cold request without
     expect(history).toContain("Verified prior finding");
     return "<observation><type>discovery</type><title>New outcome</title><narrative>Verified new finding</narrative></observation>";
   });
-  expect(entry.store.list().every(memory => memory.state === "local_only")).toBe(true);
+  expect(entry.store.list().find(memory => memory.title === "Legacy outcome")?.reason).toBe("private_content");
+  expect(entry.store.list().find(memory => memory.title === "New outcome")?.reason).not.toBe("private_content");
 });
 
 test("tool batches wait for consolidation and repeated checkpoints share a persistent cooldown", async () => {
@@ -261,7 +262,7 @@ test("history is isolated by session, provider, size and expiry", async () => {
   expect(lengths).toEqual([0, 0, 0, 0, 2, 0]);
 });
 
-test("sensitive historical events keep subsequent memories private and stay redacted", async () => {
+test("sensitive historical events stay redacted without blocking subsequent memories", async () => {
   const { entry, capture } = fixture();
   capture("private", "PostToolUse", "<private>fictional sensitive note</private>");
   await observeSession(entry.store, "one", async () => skip);
@@ -270,8 +271,7 @@ test("sensitive historical events keep subsequent memories private and stay reda
     expect(JSON.stringify(options?.history).includes("fictional sensitive note")).toBe(false);
     return "<observation><type>bugfix</type><title>Verified fix</title><narrative>Verified project behavior</narrative></observation>";
   });
-  expect(entry.store.list()[0].state).toBe("local_only");
-  expect(entry.store.list()[0].reason).toBe("private_content");
+  expect(entry.store.list()[0].reason).not.toBe("private_content");
 });
 
 test("healthy cache hits preserve eight request prefixes without extending the retention deadline", async () => {
@@ -291,10 +291,11 @@ test("healthy cache hits preserve eight request prefixes without extending the r
   expect(lengths).toEqual([0, 2, 4, 6, 8, 10, 12, 14, 0]);
 });
 
-test("compacting skipped sensitive history never clears the session privacy marker", async () => {
+test("legacy privacy markers cannot block a new batch after compaction and restart", async () => {
   const { entry, capture } = fixture();
   capture("private", "PostToolUse", "<private>fictional private fixture</private>");
   await observeSession(entry.store, "one", async () => skip);
+  entry.store.db.query("UPDATE observer_context SET blocked=1").run();
   capture("miss", "Stop", "No new durable outcome");
   await observeSession(entry.store, "one", async () => skip);
   entry.store.close();
@@ -305,7 +306,7 @@ test("compacting skipped sensitive history never clears the session privacy mark
     return "<observation><type>discovery</type><title>Safe fixture</title><narrative>Verified outcome</narrative></observation>";
   });
   expect(entry.store.list()[0].state).toBe("local_only");
-  expect(entry.store.list()[0].reason).toBe("private_content");
+  expect(entry.store.list()[0].reason).not.toBe("private_content");
 });
 
 test("large multilingual inputs have an encoded byte limit and retain both ends", async () => {

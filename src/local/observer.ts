@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { parseAgentXml } from "../vendor/claude-mem/parser.ts";
 import mode from "../vendor/claude-mem/code.json";
 import { gitContext } from "../shared/repo.ts";
-import { memoryContentSchema, memoryTypes, type MemoryContent } from "../shared/types.ts";
-import { redactCapture, safeFile } from "../shared/privacy.ts";
+import { memoryContentSchema, memoryTypes, type LocalConfig, type MemoryContent } from "../shared/types.ts";
+import { blockingPrivacyReason, redactCapture, safeFile } from "../shared/privacy.ts";
 import { AppError } from "../shared/errors.ts";
 import { isAbsolute, win32 } from "node:path";
-import type { ModelCall, ModelMessage } from "./model.ts";
+import { memoryLanguage, type ModelCall, type ModelMessage } from "./model.ts";
 import type { LocalStore } from "./store.ts";
 
 export const compatibleAgents = ["claude", "codex"] as const;
@@ -33,7 +33,7 @@ const observerSystem = [
 Do not invent deployment or testing outcomes. Never include secrets, personal details or absolute paths.
 Distinguish user requirements, assistant proposals, hypotheses and verified outcomes explicitly in the narrative.
 Report modification, testing, commit and deployment as separate claims, only when supported by observed evidence.
-Use project-relative file names. Keep output in the language used by the user.
+Use project-relative file names.
 Earlier turns contain already processed events and observations. Record only new durable information from the latest user message; do not repeat earlier observations.
 Return observations as:
 <observation><type>discovery</type><title>...</title><narrative>...</narrative><facts><fact>...</fact></facts><concepts></concepts><files_read></files_read><files_modified><file>src/example.ts</file></files_modified></observation>
@@ -72,14 +72,15 @@ function eventInput(events: { event: string; content: string }[], checkpoint: bo
   return input;
 }
 
-export async function observeSession(store: LocalStore, session: string, call: ModelCall, modelScope = "") {
+export async function observeSession(store: LocalStore, session: string, call: ModelCall, modelScope = "", locale: LocalConfig["locale"] = "zh-CN") {
   const events = store.events(session);
   if (!events.length) return [];
   const last = events[events.length - 1];
   const context = gitContext(last.cwd);
   const captured = events.map(e => ({ event: e.event, content: redactCapture(e.content).text }));
   const input = eventInput(captured, last.event === "Stop");
-  const scope = createHash("sha256").update(observerSystem).update(modelScope).digest("hex");
+  const system = `${observerSystem}\n\n${memoryLanguage(locale)}`;
+  const scope = createHash("sha256").update(system).update(modelScope).digest("hex");
   let previous = store.observerContext(session, scope);
   const requestKey = `observer_requested:${session}`;
   if (!store.meta(requestKey) || previous.messages.length >= historyMessages
@@ -88,7 +89,7 @@ export async function observeSession(store: LocalStore, session: string, call: M
   }
   let reuseHistory = false;
   store.setMeta(requestKey, String(Date.now()));
-  const response = await call(observerSystem, input, {
+  const response = await call(system, input, {
     history: previous.messages, purpose: "observation", repo: context.repo, cacheKey: session,
     onUsage: usage => { reuseHistory = usage.input_tokens !== null && usage.input_tokens > 0
       && usage.cached_tokens !== null && usage.cached_tokens >= usage.input_tokens / 2; },
@@ -96,7 +97,7 @@ export async function observeSession(store: LocalStore, session: string, call: M
   const parsed = parseAgentXml(response);
   if (!parsed.valid) throw new AppError("model_invalid_output");
   const contents: MemoryContent[] = parsed.observations.map(o => memoryContentSchema.parse({
-    title: (o.title || o.narrative || "Observation").slice(0, 200),
+    title: (o.title || o.narrative || (locale === "en-US" ? "Observation" : "\u89c2\u5bdf\u8bb0\u5f55")).slice(0, 200),
     type: memoryTypes.includes(o.type as any) ? o.type : "discovery",
     summary: (o.narrative || o.facts.join("\n") || o.title || "").slice(0, 6000),
     facts: o.facts.slice(0, 40).map(f => f.slice(0, 2000)),
@@ -106,15 +107,16 @@ export async function observeSession(store: LocalStore, session: string, call: M
   }));
   if (parsed.summary && !parsed.summary.skipped) {
     const s = parsed.summary;
+    const fallback = locale === "en-US" ? "Session summary" : "\u4f1a\u8bdd\u6458\u8981";
     contents.push(memoryContentSchema.parse({
-      title: (s.request || s.completed || "Session summary").slice(0, 200), type: "summary",
-      summary: [s.investigated, s.learned, s.completed, s.next_steps, s.notes].filter(Boolean).join("\n").slice(0, 6000) || s.request || "Session summary",
+      title: (s.request || s.completed || fallback).slice(0, 200), type: "summary",
+      summary: [s.investigated, s.learned, s.completed, s.next_steps, s.notes].filter(Boolean).join("\n").slice(0, 6000) || s.request || fallback,
       facts: s.learned ? [s.learned.slice(0, 2000)] : [], decisions: [], fixes: [], constraints: [], files: [],
     }));
   }
   const batch = createHash("sha256").update(events.map(e => e.id).join(":")).digest("hex");
   const safeResponse = redactCapture(response);
-  const blocked = previous.blocked || events.some(e => e.blocked) || safeResponse.blocked;
+  const blocked = events.some(e => e.blocked);
   const messages: ModelMessage[] = [...previous.messages, { role: "user", content: input }, { role: "assistant", content: safeResponse.text }];
   // A fresh compact prefix needs one warm request before its reuse can be measured.
   const warming = previous.messages.length === 2 && previous.messages[0]?.content === compactContext;
@@ -125,10 +127,10 @@ export async function observeSession(store: LocalStore, session: string, call: M
       ...context, cwd: last.cwd, agent: last.agent, session_id: session,
       created_at: events[0].created_at, blocked,
       captured_at: events[0].created_at,
-      privacy_scope: previous.blocked ? "history" : events.some(e => e.blocked) ? "event" : safeResponse.blocked ? "output" : undefined,
+      privacy_scope: blocked ? "event" : blockingPrivacyReason(c) ? "output" : undefined,
       id: stableUuid(`${session}:${batch}:${i}`),
     }));
-    store.saveObserverContext(session, scope, history, blocked, previous.created_at);
+    store.saveObserverContext(session, scope, history, previous.created_at);
     store.clearEvents(session, events.map(e => e.id));
     return saved;
   })();

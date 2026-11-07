@@ -61,6 +61,21 @@ describe("privacy gates", () => {
     expect(memory.state).toBe("local_only");
     expect(memory.summary).not.toContain("hidden-text");
   });
+  test.each(["/Users/test/project/file.ts", "C:\\Users\\test\\project\\file.ts", "person@example.test", "copied .env.local", "BUILD_MODE=production"])("redacts recoverable metadata without blocking capture: %s", input => {
+    const result = redactCapture(input);
+    expect(result.blocked).toBe(false);
+    expect(result.text).not.toContain(input);
+    expect(result.text).not.toContain("test/project");
+    expect(result.text).not.toContain("Users\\test");
+    expect(privacyReason(result.text)).toBeNull();
+    const { store } = fixture();
+    const memory = store.add({ ...content, summary: `Verified project fix ${input}` }, { repo: policy.repos[0], cwd: "/tmp", branch: "main", commit: "", agent: "codex", session_id: "one" });
+    expect(memory.state).toBe("pending_classification");
+    expect(privacyReason(memory.summary)).toBeNull();
+  });
+  test.each(["<private>not shared</private>", `sk-${"fixture".repeat(5)}`, '{"transcript":"raw conversation"}'])("still blocks explicit private data, credentials and raw transcripts", input => {
+    expect(redactCapture(input).blocked).toBe(true);
+  });
 });
 
 describe("classification and durable retries", () => {
@@ -89,8 +104,20 @@ describe("classification and durable retries", () => {
   test("validates model share and local decisions", async () => {
     expect((await classify(content, policy, async () => JSON.stringify({ decision: "share", reason: "project_knowledge", memory: content }))).decision).toBe("share");
     expect((await classify(content, policy, async () => JSON.stringify({ decision: "local", reason: "private" }))).decision).toBe("local");
-    for (const invalid of ["oops", "{}", '{"decision":"share"}', JSON.stringify({ decision: "share", reason: "project_knowledge", memory: { ...content, summary: "/Users/test/private" } })]) {
+    for (const invalid of ["oops", "{}", '{"decision":"share"}', JSON.stringify({ decision: "share", reason: "project_knowledge", memory: { ...content, summary: "<private>not shared</private>" } })]) {
       await expect(classify(content, policy, async () => invalid)).rejects.toThrow();
+    }
+  });
+  test("classification sanitizes recoverable metadata and keeps technical knowledge shareable", async () => {
+    const verdict = await classify(content, policy, async () => JSON.stringify({
+      decision: "share", reason: "project_fix",
+      memory: { ...content, summary: "Fixed loading .env.local in /Users/test/project for person@example.test", files: ["src/auth.ts", "/Users/test/project/auth.ts"] },
+    }));
+    expect(verdict.decision).toBe("share");
+    if (verdict.decision === "share") {
+      expect(privacyReason(verdict.memory)).toBeNull();
+      expect(verdict.memory.summary).toContain("Fixed loading");
+      expect(verdict.memory.files).toEqual(["src/auth.ts"]);
     }
   });
   test("retry schedule follows agreed backoff", () => expect([1, 2, 3, 4, 5, 50].map(retryDelay)).toEqual([60000, 300000, 1800000, 7200000, 21600000, 21600000]));

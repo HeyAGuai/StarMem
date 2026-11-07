@@ -5,8 +5,9 @@ import { dataDir, ensureDataDir } from "./config.ts";
 import { defaultReview, memoryContentSchema, memoryReviewSchema, type LocalMemory, type MemoryActivity, type MemoryContent, type QueueState, type RecallContext } from "../shared/types.ts";
 import { rankReferences } from "../shared/recall.ts";
 import { AppError } from "../shared/errors.ts";
-import { privacyReason, redactCapture, redactValue } from "../shared/privacy.ts";
+import { blockingPrivacyReason, privacyReason, redactCapture, redactValue, safeFile } from "../shared/privacy.ts";
 import type { ModelMessage, ModelUsage } from "./model.ts";
+import { memoryQuerySchema, type MemoryQuery } from "../shared/memory-query.ts";
 
 const activityReasons = new Set([
   "private_content", "secret_detected", "env_content", "personal_information", "absolute_path", "raw_content",
@@ -57,9 +58,10 @@ export class LocalStore {
   add(content: MemoryContent, meta: { repo: string; cwd: string; branch: string; commit: string; agent: string; session_id: string; created_at?: number; id?: string; blocked?: boolean; privacy_scope?: MemoryActivity["privacy_scope"]; captured_at?: number }) {
     const id = meta.id || crypto.randomUUID();
     const parsed = memoryContentSchema.parse(content);
-    const reason = meta.blocked ? "private_content" : privacyReason(parsed)
+    const safe = memoryContentSchema.parse(redactValue({ ...parsed, files: parsed.files.filter(safeFile) }));
+    const privacy = meta.blocked ? "private_content" : blockingPrivacyReason(parsed) || privacyReason(safe);
+    const reason = privacy
       || (!meta.repo ? "no_project_context" : !["claude", "codex"].includes(meta.agent) ? "agent_not_compatible" : null);
-    const safe = memoryContentSchema.parse(redactValue(parsed));
     this.db.transaction(() => {
       const inserted = this.db.query(`INSERT OR IGNORE INTO memories
         (id,content,repo,cwd,branch,commit_sha,agent,session_id,created_at,state,reason)
@@ -70,8 +72,8 @@ export class LocalStore {
         this.recordActivity(id, { kind: "capture", status: "completed", reason: "", created_at: meta.captured_at });
         this.recordActivity(id, { kind: "summary", status: "completed", reason: "" });
       }
-      this.recordActivity(id, { kind: "privacy", status: meta.blocked || privacyReason(parsed) ? "blocked" : "passed",
-        reason: meta.blocked ? "private_content" : privacyReason(parsed) || "", ...(meta.blocked || privacyReason(parsed) ? { privacy_scope: meta.privacy_scope || "content" } : {}) });
+      this.recordActivity(id, { kind: "privacy", status: privacy ? "blocked" : "passed",
+        reason: privacy || "", ...(privacy ? { privacy_scope: meta.privacy_scope || "content" } : {}) });
       this.recordActivity(id, { kind: "eligibility", status: reason ? "local_only" : "pending_classification", reason: reason || "" });
     })();
     return this.get(id)!;
@@ -86,6 +88,26 @@ export class LocalStore {
       ORDER BY created_at DESC LIMIT ? OFFSET ?`)
       .all(q, `%${q.replace(/[\\%_]/g, "\\$&")}%`, state, state, repo, repo, queue ? 1 : 0, Math.min(limit, 200), offset) as Record<string, any>[];
     return rows.map(r => this.decode(r));
+  }
+  search(input: Partial<MemoryQuery> & { queue?: boolean; privateOnly?: boolean }) {
+    const query = memoryQuerySchema.parse(input);
+    const condition = `(?='' OR m.content LIKE ? ESCAPE '\\') AND (?='' OR m.state=?)
+      AND (?='' OR json_extract(m.content,'$.type')=?)
+      AND (?='' OR COALESCE(json_extract(r.content,'$.validity'),'active')=?)
+      AND (?=0 OR m.state IN ('pending_classification','approved','failed_retrying'))
+      AND (?=0 OR m.state NOT IN ('uploaded','retracted'))
+      AND (?=0 OR m.created_at>=?)
+      AND (?=0 OR COALESCE(json_extract(r.content,'$.validity'),'active')='needs_review')`;
+    const params = [query.q, `%${query.q.replace(/[\\%_]/g, "\\$&")}%`, query.state, query.state, query.type, query.type,
+      query.validity, query.validity, input.queue ? 1 : 0, input.privateOnly ? 1 : 0,
+      query.tab === "recent" ? 1 : 0, Date.now() - 7 * 86400000, query.tab === "review" ? 1 : 0];
+    const from = "FROM memories m LEFT JOIN memory_reviews r ON r.memory_id=m.id";
+    const count = this.db.query(`SELECT count(*) AS total ${from} WHERE ${condition}`).get(...params) as { total: number };
+    const order = query.sort === "updated" ? "COALESCE(json_extract(r.content,'$.reviewed_at'),m.created_at) DESC"
+      : `m.created_at ${query.sort === "oldest" ? "ASC" : "DESC"}`;
+    const rows = this.db.query(`SELECT m.* ${from} WHERE ${condition} ORDER BY ${order},m.id LIMIT ? OFFSET ?`)
+      .all(...params, query.limit, query.offset) as Record<string, any>[];
+    return { memories: rows.map(row => this.decode(row)), total: count.total, more: query.offset + rows.length < count.total };
   }
   due(now = Date.now()): LocalMemory[] {
     return (this.db.query(`SELECT * FROM memories WHERE state IN ('pending_classification','approved','failed_retrying')
@@ -148,6 +170,22 @@ export class LocalStore {
       count(uncached_tokens) AS uncached_reported,count(output_tokens) AS output_reported
       FROM model_usage GROUP BY day,repo,model,purpose ORDER BY day DESC,repo,model,purpose`).all();
   }
+  usageDetails({ days, purpose, offset, limit }: { days: number; purpose: string; offset: number; limit: number }) {
+    const since = new Date(); since.setUTCHours(0, 0, 0, 0); since.setUTCDate(since.getUTCDate() - days + 1);
+    const params = [since.getTime(), purpose, purpose];
+    const where = "WHERE recorded_at>=? AND (?='' OR purpose=?)";
+    const summary = this.db.query(`SELECT count(*) AS requests,sum(input_tokens) AS input_tokens,
+      sum(cached_tokens) AS cached_tokens,sum(uncached_tokens) AS uncached_tokens,sum(output_tokens) AS output_tokens,
+      count(input_tokens) AS input_reported,count(cached_tokens) AS cached_reported,
+      count(uncached_tokens) AS uncached_reported,count(output_tokens) AS output_reported FROM model_usage ${where}`).get(...params) as { requests: number };
+    const requests = this.db.query(`SELECT rowid AS id,* FROM model_usage ${where} ORDER BY recorded_at DESC,rowid DESC LIMIT ? OFFSET ?`)
+      .all(...params, limit, offset);
+    const daily = this.db.query(`SELECT date(recorded_at/1000,'unixepoch') AS day,purpose,count(*) AS requests,
+      sum(input_tokens) AS input_tokens,sum(cached_tokens) AS cached_tokens,sum(output_tokens) AS output_tokens,
+      count(input_tokens) AS input_reported,count(cached_tokens) AS cached_reported,count(output_tokens) AS output_reported
+      FROM model_usage ${where} GROUP BY day,purpose ORDER BY day DESC,purpose`).all(...params);
+    return { summary, requests, daily, total: summary.requests, more: offset + requests.length < summary.requests };
+  }
   update(id: string, values: Partial<Pick<LocalMemory, "state" | "reason" | "attempts" | "next_retry" | "remote_id" | "approved">>, kind: MemoryActivity["kind"] = "retry") {
     const allowed = ["state", "reason", "attempts", "next_retry", "remote_id", "approved"] as const;
     const keys = allowed.filter(k => k in values);
@@ -192,14 +230,14 @@ export class LocalStore {
       this.db.transaction(() => { for (const id of ids) remove.run(session, id); })();
     } else this.db.query("DELETE FROM events WHERE session_id=?").run(session);
   }
-  observerContext(session: string, scope: string): { messages: ModelMessage[]; blocked: boolean; created_at: number } {
-    const row = this.db.query("SELECT messages,blocked,created_at FROM observer_context WHERE session_id=? AND scope=? AND created_at>?")
-      .get(session, scope, Date.now() - 86400000) as { messages: string; blocked: number; created_at: number } | null;
-    return row ? { messages: JSON.parse(row.messages), blocked: !!row.blocked, created_at: row.created_at } : { messages: [], blocked: false, created_at: Date.now() };
+  observerContext(session: string, scope: string): { messages: ModelMessage[]; created_at: number } {
+    const row = this.db.query("SELECT scope,messages,created_at FROM observer_context WHERE session_id=? AND created_at>?")
+      .get(session, Date.now() - 86400000) as { scope: string; messages: string; created_at: number } | null;
+    return row ? { messages: row.scope === scope ? JSON.parse(row.messages) : [], created_at: row.created_at } : { messages: [], created_at: Date.now() };
   }
-  saveObserverContext(session: string, scope: string, messages: ModelMessage[], blocked: boolean, createdAt: number) {
+  saveObserverContext(session: string, scope: string, messages: ModelMessage[], createdAt: number) {
     this.db.query("INSERT OR REPLACE INTO observer_context VALUES (?,?,?,?,?)")
-      .run(session, scope, JSON.stringify(messages), blocked ? 1 : 0, createdAt);
+      .run(session, scope, JSON.stringify(messages), 0, createdAt);
     this.db.exec("DELETE FROM observer_context WHERE created_at < (unixepoch()*1000 - 86400000)");
   }
   meta(key: string): string | null {

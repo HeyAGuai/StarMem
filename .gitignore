@@ -8,6 +8,7 @@ setup-token.txt
 .firecrawl/
 test-results/
 playwright-report/
+.playwright-cli/
 output/
 backups/
 *.db

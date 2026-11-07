@@ -13,6 +13,8 @@ import { createHash } from "node:crypto";
 import { recallLocal } from "./recall.ts";
 import { recallContextSchema } from "../shared/types.ts";
 import { checkMemoryFiles } from "./freshness.ts";
+import { mountAccount } from "./account.ts";
+import { memoryQuerySchema } from "../shared/memory-query.ts";
 
 export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
   const app = new Hono();
@@ -47,7 +49,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
       if (retryAt <= Date.now()) {
         for (const session of sessions) {
           try {
-            await observeSession(store, session.session_id, model, modelScope);
+            await observeSession(store, session.session_id, model, modelScope, config.locale);
             store.setMeta("observer_error", "");
           } catch (e) {
             store.setMeta("observer_error", e instanceof AppError ? e.code : "processing_failed");
@@ -92,11 +94,15 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
       observer_error: store.meta("observer_error") || "", connection_error, last_processed_at: Number(store.meta("last_processed_at") || 0), processing });
   });
   app.get("/api/local/memories", c => {
-    const q = (c.req.query("q") || "").slice(0, 200);
-    const state = c.req.query("state") || "";
-    const offset = z.coerce.number().int().min(0).max(100000).parse(c.req.query("offset") || "0");
-    const memories = store.list({ q, state, offset, queue: c.req.query("queue") === "1", limit: 50 }).map(({ approved, cwd, ...memory }) => memory);
-    return c.json({ memories, more: memories.length === 50 });
+    const query = memoryQuerySchema.parse(c.req.query());
+    const result = store.search({ ...query, queue: c.req.query("queue") === "1", privateOnly: c.req.query("private") === "1" });
+    return c.json({ ...result, memories: result.memories.map(({ approved, cwd, ...memory }) => memory) });
+  });
+  app.get("/api/local/usage", c => {
+    const query = z.object({ days: z.coerce.number().int().min(1).max(90).default(30),
+      purpose: z.enum(["", "observation", "classification"]).default(""),
+      offset: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(100).default(20) }).parse(c.req.query());
+    return c.json(store.usageDetails(query));
   });
   app.get("/api/local/memories/:id/activity", c => c.json(store.activity(z.uuid().parse(c.req.param("id")))));
   app.post("/api/local/memories/:id/check-files", c => {
@@ -170,6 +176,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     const review = store.review(z.uuid().parse(c.req.param("id")), body);
     return c.json({ review });
   });
+  mountAccount(app, dir);
   mountUi(app);
   return { app, processQueue };
 }
