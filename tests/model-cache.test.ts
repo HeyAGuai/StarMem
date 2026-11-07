@@ -187,7 +187,7 @@ test("upgrading legacy history compacts it without making subsequent observation
     expect(history).toContain("Verified prior finding");
     return "<observation><type>discovery</type><title>New outcome</title><narrative>Verified new finding</narrative></observation>";
   });
-  expect(entry.store.list().find(memory => memory.title === "Legacy outcome")?.reason).toBe("private_content");
+  expect(entry.store.list().find(memory => memory.title === "Legacy outcome")?.reason).toBe("no_project_context");
   expect(entry.store.list().find(memory => memory.title === "New outcome")?.reason).not.toBe("private_content");
 });
 
@@ -264,11 +264,13 @@ test("history is isolated by session, provider, size and expiry", async () => {
 
 test("sensitive historical events stay redacted without blocking subsequent memories", async () => {
   const { entry, capture } = fixture();
-  capture("private", "PostToolUse", "<private>fictional sensitive note</private>");
+  const secret = `sk-${crypto.randomUUID().replaceAll("-", "")}`;
+  capture("private", "PostToolUse", `<private>Keep project retries; api_key=${secret}</private>`);
   await observeSession(entry.store, "one", async () => skip);
   capture("public", "Stop", "A verified public fix");
   await observeSession(entry.store, "one", async (_system, _input, options) => {
-    expect(JSON.stringify(options?.history).includes("fictional sensitive note")).toBe(false);
+    expect(JSON.stringify(options?.history).includes(secret)).toBe(false);
+    expect(JSON.stringify(options?.history)).toContain("Keep project retries");
     return "<observation><type>bugfix</type><title>Verified fix</title><narrative>Verified project behavior</narrative></observation>";
   });
   expect(entry.store.list()[0].reason).not.toBe("private_content");

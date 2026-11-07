@@ -7,6 +7,10 @@ least 12 characters. Select Continue, then enter the team name and setup token
 provided by the deployment administrator. Going back preserves entered values.
 An initialized team shows the sign-in form.
 Team administrators create accounts under Members > Account > Create account.
+The account list supports editing names, emails and roles, resetting passwords,
+disabling/enabling and deleting accounts. You cannot disable, delete or demote yourself.
+Disabling, deleting or resetting a password revokes existing sessions and device access.
+Re-enabled users must sign in again. Deletion retains existing team memories and audit records.
 
 | Credential | Purpose |
 |---|---|
@@ -29,6 +33,8 @@ Production deployments require a setup token.
 
 Having an account does not grant project access. Team administrators also need
 project membership to read project memories. Register Git origins, not local paths.
+Project grants and removals update signed-in local and team pages immediately.
+Removing access clears the project's shared list and any open detail.
 
 Project administrators can configure a proxy separately for each repository.
 The cloud server uses it to reach GitHub/GitLab; the proxy must be reachable from
@@ -133,8 +139,10 @@ safe changed file names as context. Uploaded memories are returned only by team 
 When the team is unavailable, only valid unuploaded local memories remain available and
 the brief reports the team query failure.
 
-Only new structured summaries passing local privacy checks and model sharing
-classification upload. Raw sessions, prompts and tool outputs are not sent to the
+Structured summaries passing redaction checks and model sharing classification upload.
+An upgrade requeues project summaries previously blocked as private or sensitive once,
+while retaining membership, join-time and retraction restrictions. Text already discarded
+by earlier rules cannot be recovered. Raw sessions, prompts and tool outputs are not sent to the
 team server. Retraction removes online content; older backups expire on schedule.
 
 Summary requests use stable anonymous cache keys. Each session waits at least two minutes
@@ -144,8 +152,8 @@ If fewer than half the input tokens keep hitting the cache, or cache usage is mi
 requests use at most 4,000 UTF-8 bytes of recent observations instead of raw tool history.
 Fresh prefixes get one warm-up reuse opportunity before another compaction.
 Privacy checks do not inherit session markers. Paths, contact details and environment-file
-information are redacted before classification; credentials and explicit private content
-remain blocked. Upstream cache hits are not guaranteed.
+information are redacted before classification. Private project facts are retained while
+credentials, passwords and personal identifiers are masked. Upstream cache hits are not guaranteed.
 Run `bun scripts/verify-model-cache.ts --live` for three paid synthetic requests that print only usage.
 
 ## 6. Troubleshooting

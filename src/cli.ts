@@ -30,7 +30,7 @@ async function main() {
     const port = z.coerce.number().int().min(1024).max(65535).parse(process.env.STARMEM_PORT || "37720");
     const server = Bun.serve({ hostname: "127.0.0.1", port, fetch: app.fetch, maxRequestBodySize: 1024 * 1024, idleTimeout: 60 });
     const timer = setInterval(() => void processQueue(), 30000);
-    const stop = async () => { clearInterval(timer); await server.stop(); store.close(); process.exit(0); };
+    const stop = async () => { clearInterval(timer); await server.stop(true); store.close(); process.exit(0); };
     process.on("SIGINT", stop);
     process.on("SIGTERM", stop);
     console.log(`StarMem: http://127.0.0.1:${server.port}`);
@@ -48,7 +48,7 @@ async function main() {
     const hostname = process.env.STARMEM_SERVER_HOST || "127.0.0.1";
     const server = Bun.serve({ hostname, port, maxRequestBodySize: 1024 * 1024, idleTimeout: 60,
       fetch: (req, instance) => app.fetch(req, { ip: instance.requestIP(req)?.address || "local" }) });
-    const stop = async () => { await server.stop(); await db.close(); process.exit(0); };
+    const stop = async () => { await server.stop(true); await db.close(); process.exit(0); };
     process.on("SIGINT", stop);
     process.on("SIGTERM", stop);
     console.log(`StarMem team: http://${hostname}:${server.port}${embedded ? " (development PostgreSQL)" : ""}`);

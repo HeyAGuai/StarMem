@@ -83,7 +83,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     let project = null;
     let connection_error = "";
     if (config.connected_at && teamKey(dir) && context.repo) {
-      try { project = await team.resolve(context.repo); }
+      try { project = await team.resolve(context.repo, true); }
       catch (e) { connection_error = e instanceof AppError ? e.code : "team_unavailable"; }
     }
     const secrets = readSecrets(dir);

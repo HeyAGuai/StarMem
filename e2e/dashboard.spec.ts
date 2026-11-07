@@ -11,7 +11,8 @@ const password = `A1!${randomBytes(24).toString("base64url")}`;
 // These workflows share the temporary team initialized by the first test.
 test.describe.configure({ mode: "serial" });
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, testInfo) => {
+  await page.context().setExtraHTTPHeaders({ "X-E2E-Client": testInfo.title });
   await page.addInitScript(() => {
     if (!localStorage.getItem("starmem.locale")) localStorage.setItem("starmem.locale", "zh-CN");
   });
@@ -744,4 +745,101 @@ test("a project-assigned member signs into both clients without handling a devic
   const disconnected = await (await page.request.get(`${localUrl}/api/local/state`)).json();
   expect(disconnected.sync_connected).toBe(false);
   expect(disconnected.account).toBeNull();
+});
+
+test("account CRUD and live permission changes update two signed-in clients without refresh", async ({ page, browser }) => {
+  await page.goto(teamUrl);
+  await page.getByLabel("邮箱", { exact: true }).fill("test-admin@example.test");
+  await page.getByLabel("密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "成员", exact: true }).click();
+  await page.getByRole("button", { name: "创建账号", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("名称", { exact: true }).fill("实时权限成员");
+  await dialog.getByLabel("邮箱", { exact: true }).fill("live-member@example.test");
+  await dialog.getByLabel("密码", { exact: true }).fill(password);
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  const headers = { Origin: teamUrl }, accounts = page.locator(".accounts-section");
+  const users = (await (await page.request.get(`${teamUrl}/api/users`)).json()).users;
+  const account = users.find((u: any) => u.email === "live-member@example.test");
+  const project = await (await page.request.post(`${teamUrl}/api/projects`, { headers, data: { name: "实时授权项目" } })).json();
+  await page.request.post(`${teamUrl}/api/projects/${project.id}/repos`, { headers, data: { repo: "github.com/live-member/app" } });
+  await page.request.post(`${teamUrl}/api/projects/${project.id}/members`, { headers, data: { user_id: account.id } });
+  const device = await (await page.request.post(`${teamUrl}/api/devices`, { headers, data: { name: "实时权限数据设备" } })).json();
+  expect((await page.request.post(`${teamUrl}/v1/team/memories/batch`, { headers: { Authorization: `Bearer ${device.key}` },
+    data: { memories: [{ title: "授权后立即可见的知识", type: "decision", summary: "授权撤销后页面立即清理。",
+      facts: [], decisions: [], fixes: [], constraints: [], files: [], client_memory_id: crypto.randomUUID(),
+      repo: "github.com/live-member/app", branch: "main", commit: "", agent: "codex", created_at: Date.now(), policy_version: 1 }] } })).status()).toBe(200);
+  const context = await browser.newContext({ extraHTTPHeaders: { "X-E2E-Client": "live-member" } });
+  await context.addInitScript(() => localStorage.setItem("starmem.locale", "zh-CN"));
+  const teamPage = await context.newPage(), localPage = await context.newPage();
+  let memberPassword = password;
+  const signIn = async () => {
+    await teamPage.goto(teamUrl);
+    await teamPage.getByLabel("邮箱", { exact: true }).fill("live-member@example.test");
+    await teamPage.getByLabel("密码", { exact: true }).fill(memberPassword);
+    await teamPage.getByRole("button", { name: "登录", exact: true }).click();
+    await localPage.goto(localUrl);
+    await localPage.getByRole("button", { name: "登录团队", exact: true }).first().click();
+    const login = localPage.getByRole("dialog");
+    await login.getByLabel("团队服务地址", { exact: true }).fill(teamUrl);
+    await login.getByLabel("邮箱", { exact: true }).fill("live-member@example.test");
+    await login.getByLabel("密码", { exact: true }).fill(memberPassword);
+    await login.getByRole("button", { name: "登录", exact: true }).click();
+    for (const client of [teamPage, localPage]) await expect(client.getByRole("heading", { name: "授权后立即可见的知识", exact: true })).toBeVisible();
+  };
+  const row = () => accounts.getByRole("row").filter({ hasText: "live-member@example.test" });
+  try {
+    await signIn();
+    for (const client of [teamPage, localPage]) await client.getByRole("heading", { name: "授权后立即可见的知识", exact: true }).click();
+    expect((await page.request.delete(`${teamUrl}/api/projects/${project.id}/members/${account.id}`, { headers })).status()).toBe(200);
+    for (const client of [teamPage, localPage]) {
+      await expect(client.getByRole("dialog")).toHaveCount(0, { timeout: 3000 });
+      await expect(client.locator(".memory-row")).toHaveCount(0, { timeout: 3000 });
+      await expect(client.getByRole("combobox", { name: "项目", exact: true })).not.toContainText("实时授权项目");
+    }
+    expect((await teamPage.request.get(`${teamUrl}/api/projects/${project.id}/memories`)).status()).toBe(403);
+    expect((await page.request.post(`${teamUrl}/api/projects/${project.id}/members`, { headers, data: { user_id: account.id } })).status()).toBe(200);
+    for (const client of [teamPage, localPage])
+      await expect(client.getByRole("heading", { name: "授权后立即可见的知识", exact: true })).toBeVisible({ timeout: 3000 });
+    await row().getByRole("button", { name: "编辑账号", exact: true }).click();
+    await dialog.getByLabel("名称", { exact: true }).fill("已编辑的实时成员");
+    await page.route(`**/api/users/${account.id}`, async route => route.request().method() === "PATCH"
+      ? route.fulfill({ status: 503, json: { error: { code: "internal_error" } } }) : route.continue());
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(dialog.getByLabel("名称", { exact: true })).toHaveValue("已编辑的实时成员");
+    await page.unroute(`**/api/users/${account.id}`);
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(dialog).not.toBeVisible();
+    await expect(row()).toContainText("已编辑的实时成员");
+    for (const client of [teamPage, localPage]) await expect(client.locator(".user-line")).toContainText("已编辑的实时成员", { timeout: 3000 });
+    await row().getByRole("button", { name: "重置密码", exact: true }).click();
+    memberPassword = `C3!${randomBytes(24).toString("base64url")}`;
+    await dialog.getByLabel("新密码", { exact: true }).fill(memberPassword);
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(dialog).not.toBeVisible();
+    await expect(teamPage.getByRole("heading", { name: "登录星记", exact: true })).toBeVisible({ timeout: 3000 });
+    await expect(localPage.getByRole("button", { name: "登录团队", exact: true }).first()).toBeVisible({ timeout: 3000 });
+    await signIn();
+    await row().getByRole("button", { name: "停用", exact: true }).click();
+    await dialog.getByRole("button", { name: "确认", exact: true }).click();
+    await expect(teamPage.getByRole("heading", { name: "登录星记", exact: true })).toBeVisible({ timeout: 3000 });
+    await expect(localPage.locator(".memory-row")).toHaveCount(0, { timeout: 3000 });
+    await expect(row()).toContainText("已停用");
+    await row().getByRole("button", { name: "启用", exact: true }).click();
+    await dialog.getByRole("button", { name: "确认", exact: true }).click();
+    await expect(row()).toContainText("有效");
+    await signIn();
+    await row().getByRole("button", { name: "删除账号", exact: true }).click();
+    await expect(dialog).toContainText("已有团队记忆及审计记录保留");
+    await dialog.getByRole("button", { name: "确认", exact: true }).click();
+    await expect(row()).toHaveCount(0);
+    await expect(teamPage.getByRole("heading", { name: "登录星记", exact: true })).toBeVisible({ timeout: 3000 });
+    await expect(localPage.locator(".memory-row")).toHaveCount(0, { timeout: 3000 });
+    expect((await page.request.get(`${teamUrl}/api/users/${account.id}`)).status()).toBe(404);
+    const remaining = await (await page.request.get(`${teamUrl}/api/projects/${project.id}/memories`)).json();
+    expect(remaining.total).toBe(1);
+  } finally { await context.close(); }
 });

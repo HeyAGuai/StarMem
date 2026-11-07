@@ -28,14 +28,14 @@ export async function authenticate(c: Context, db: Sql, browserOnly = false): Pr
   const fields = "u.id,u.team_id,u.name,u.email,u.role,u.locale";
   if (!browserOnly && auth?.startsWith("Bearer ")) {
     const [user] = await db.query<Identity>(`SELECT ${fields},d.id AS device_id,d.created_at AS device_created_at
-      FROM devices d JOIN users u ON u.id=d.user_id WHERE d.key_hash=$1 AND d.revoked_at IS NULL AND NOT u.disabled`, [hash(auth.slice(7))]);
+      FROM devices d JOIN users u ON u.id=d.user_id WHERE d.key_hash=$1 AND d.revoked_at IS NULL AND NOT u.disabled AND u.deleted_at IS NULL`, [hash(auth.slice(7))]);
     if (!user) throw new AppError("unauthorized", 401);
     return user;
   }
   const session = getCookie(c, "sm_session");
   if (!session) throw new AppError("unauthorized", 401);
   const [user] = await db.query<Identity>(`SELECT ${fields} FROM sessions s JOIN users u ON u.id=s.user_id
-    WHERE s.token_hash=$1 AND s.expires_at>$2 AND NOT u.disabled`, [hash(session), Date.now()]);
+    WHERE s.token_hash=$1 AND s.expires_at>$2 AND NOT u.disabled AND u.deleted_at IS NULL`, [hash(session), Date.now()]);
   if (!user) throw new AppError("unauthorized", 401);
   if (!["GET", "HEAD"].includes(c.req.method) && c.req.header("Origin") !== publicOrigin(c.req.url)) throw new AppError("invalid_origin", 403);
   return user;

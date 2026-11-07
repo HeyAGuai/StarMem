@@ -5,12 +5,12 @@ import { dataDir, ensureDataDir } from "./config.ts";
 import { defaultReview, memoryContentSchema, memoryReviewSchema, type LocalMemory, type MemoryActivity, type MemoryContent, type QueueState, type RecallContext } from "../shared/types.ts";
 import { rankReferences } from "../shared/recall.ts";
 import { AppError } from "../shared/errors.ts";
-import { blockingPrivacyReason, privacyReason, redactCapture, redactValue, safeFile } from "../shared/privacy.ts";
+import { privacyReason, redactCapture, redactValue, safeFile } from "../shared/privacy.ts";
 import type { ModelMessage, ModelUsage } from "./model.ts";
 import { memoryQuerySchema, type MemoryQuery } from "../shared/memory-query.ts";
 
 const activityReasons = new Set([
-  "private_content", "secret_detected", "env_content", "personal_information", "absolute_path", "raw_content",
+  "private_content", "secret_detected", "env_content", "personal_information", "absolute_path", "raw_content", "redacted_content",
   "no_project_context", "agent_not_compatible", "historical_memory", "repo_not_registered", "team_not_configured",
   "project_knowledge", "project_decision", "project_fix", "project_constraint", "private", "sensitive", "not_project_relevant", "insufficient_context",
   "model_not_configured", "model_unavailable", "host_model_unavailable", "model_invalid_output", "model_unsafe_output",
@@ -54,12 +54,29 @@ export class LocalStore {
         blocked INTEGER NOT NULL, created_at INTEGER NOT NULL
       );
       DELETE FROM observer_context WHERE created_at < (unixepoch()*1000 - 86400000);`);
+    if (!this.meta("redacted_sharing_v1")) {
+      this.db.transaction(() => {
+        const rows = this.db.query(`SELECT * FROM memories WHERE state='local_only' AND remote_id IS NULL
+          AND repo<>'' AND agent IN ('claude','codex')
+          AND reason IN ('private_content','secret_detected','env_content','personal_information','absolute_path','private','sensitive')`)
+          .all() as Record<string, any>[];
+        for (const row of rows) {
+          const content = memoryContentSchema.parse(redactValue(JSON.parse(row.content)));
+          content.files = content.files.filter(safeFile);
+          if (privacyReason(content)) continue;
+          this.db.query("UPDATE memories SET content=? WHERE id=?").run(JSON.stringify(content), row.id);
+          this.recordActivity(row.id, { kind: "privacy", status: "passed", reason: "redacted_content" });
+          this.update(row.id, { state: "pending_classification", reason: "", approved: null, attempts: 0, next_retry: null });
+        }
+        this.setMeta("redacted_sharing_v1", "1");
+      })();
+    }
   }
   add(content: MemoryContent, meta: { repo: string; cwd: string; branch: string; commit: string; agent: string; session_id: string; created_at?: number; id?: string; blocked?: boolean; privacy_scope?: MemoryActivity["privacy_scope"]; captured_at?: number }) {
     const id = meta.id || crypto.randomUUID();
     const parsed = memoryContentSchema.parse(content);
     const safe = memoryContentSchema.parse(redactValue({ ...parsed, files: parsed.files.filter(safeFile) }));
-    const privacy = meta.blocked ? "private_content" : blockingPrivacyReason(parsed) || privacyReason(safe);
+    const privacy = privacyReason(safe);
     const reason = privacy
       || (!meta.repo ? "no_project_context" : !["claude", "codex"].includes(meta.agent) ? "agent_not_compatible" : null);
     this.db.transaction(() => {
@@ -73,7 +90,8 @@ export class LocalStore {
         this.recordActivity(id, { kind: "summary", status: "completed", reason: "" });
       }
       this.recordActivity(id, { kind: "privacy", status: privacy ? "blocked" : "passed",
-        reason: privacy || "", ...(privacy ? { privacy_scope: meta.privacy_scope || "content" } : {}) });
+        reason: privacy || (JSON.stringify(parsed) !== JSON.stringify(safe) ? "redacted_content" : ""),
+        ...(privacy ? { privacy_scope: meta.privacy_scope || "content" } : {}) });
       this.recordActivity(id, { kind: "eligibility", status: reason ? "local_only" : "pending_classification", reason: reason || "" });
     })();
     return this.get(id)!;

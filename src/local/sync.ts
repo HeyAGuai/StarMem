@@ -1,5 +1,5 @@
 import { AppError } from "../shared/errors.ts";
-import { privacyReason, safeFile } from "../shared/privacy.ts";
+import { privacyReason, redactValue, safeFile } from "../shared/privacy.ts";
 import { sharedMemorySchema, type LocalConfig, type LocalMemory, type MemoryActivity, type ProjectPolicy } from "../shared/types.ts";
 import { compatibleAgents } from "./observer.ts";
 import { classify, type ModelCall } from "./model.ts";
@@ -72,8 +72,7 @@ export class SyncEngine {
     if (memory.state === "retracted" || memory.state === "local_only" || memory.state === "uploaded") return;
     const localReason = !memory.repo ? "no_project_context"
       : !compatibleAgents.includes(memory.agent as any) ? "agent_not_compatible"
-      : privacyReason({ title: memory.title, summary: memory.summary, facts: memory.facts, decisions: memory.decisions, fixes: memory.fixes, constraints: memory.constraints, files: memory.files })
-        || (memory.files.some(f => !safeFile(f)) ? "absolute_path" : null);
+      : null;
     if (localReason) {
       this.store.update(memory.id, { state: "local_only", reason: localReason, next_retry: null, approved: null }, "eligibility");
       return;
@@ -86,7 +85,7 @@ export class SyncEngine {
         this.store.update(memory.id, { state: "local_only", reason: "historical_memory", next_retry: null }, phase);
         return;
       }
-      const project = await this.team.resolve(memory.repo);
+      const project = await this.team.resolve(memory.repo, true);
       if (!project) {
         this.store.update(memory.id, { state: "local_only", reason: "repo_not_registered", next_retry: null }, phase);
         return;
@@ -109,9 +108,10 @@ export class SyncEngine {
           ...verdict.memory, client_memory_id: memory.id, repo: memory.repo, branch: memory.branch, commit: memory.commit,
           agent: memory.agent, created_at: memory.created_at, policy_version: project.policy_version,
         });
-        if (privacyReason(payload)) throw new AppError("model_unsafe_output");
         this.store.update(memory.id, { state: "approved", reason: verdict.reason, approved: payload, next_retry: null }, phase);
       }
+      payload = sharedMemorySchema.parse(redactValue({ ...payload, files: payload.files.filter(safeFile) }));
+      if (privacyReason(payload)) throw new AppError("model_unsafe_output");
       if (this.store.get(memory.id)?.state === "retracted") return;
       phase = "upload";
       if (this.config().connected_at !== config.connected_at) throw new AppError("team_not_configured");

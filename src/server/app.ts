@@ -14,6 +14,7 @@ import { gitCommitUrl, gitFileUrl } from "../shared/git.ts";
 import { fetchCommit, gitIntegration } from "./git.ts";
 import { decryptProxyCredentials, encryptProxyCredentials } from "./proxy.ts";
 import { memoryQuerySchema, type MemoryQuery } from "../shared/memory-query.ts";
+import { mountAccessEvents } from "./access.ts";
 
 const accountSchema = z.object({ email: z.email().max(200).transform(v => v.toLowerCase()), name: z.string().min(1).max(80), password: z.string().min(12).max(128) });
 const idSchema = z.uuid();
@@ -97,6 +98,7 @@ export function createTeamApp(db: Sql) {
     const status = error instanceof AppError ? error.status : code === "conflict" ? 409 : code === "invalid_input" ? 400 : 500;
     return c.json({ error: { code, message: errorMessage(code, c.req.header("Accept-Language") || "zh-CN") } }, status as any);
   });
+  const notifyAccess = mountAccessEvents(app, db);
   const buckets = new Map<string, { count: number; reset: number }>();
   app.use("/api/auth/*", async (c, next) => {
     if (c.req.method !== "POST") return next();
@@ -130,14 +132,15 @@ export function createTeamApp(db: Sql) {
   });
   app.post("/api/auth/login", async c => {
     const body = await json(c, z.object({ email: z.string().max(200), password: z.string().max(128) }));
-    const [user] = await db.query("SELECT id,password_hash FROM users WHERE lower(email)=$1 AND NOT disabled", [body.email.toLowerCase()]);
+    const [user] = await db.query("SELECT id,password_hash FROM users WHERE lower(email)=$1 AND NOT disabled AND deleted_at IS NULL", [body.email.toLowerCase()]);
     if (!verifyPassword(body.password, user?.password_hash || "" ) || !user) throw new AppError("invalid_credentials", 401);
     await createSession(c, db, user.id);
     return c.json({ ok: true });
   });
   app.post("/api/auth/logout", async c => {
-    await authenticate(c, db, true);
+    const user = await authenticate(c, db, true);
     await logout(c, db);
+    notifyAccess(user.id);
     return c.json({ ok: true });
   });
   app.get("/api/me", async c => c.json({ user: await authenticate(c, db, true) }));
@@ -166,6 +169,7 @@ export function createTeamApp(db: Sql) {
       await tx.query("INSERT INTO project_members VALUES ($1,$2,'admin',$3)", [id, user.id, Date.now()]);
       await audit(tx, user, id, id, "project_created");
     });
+    notifyAccess(user.id);
     return c.json({ id }, 201);
   });
   app.patch("/api/projects/:id", async c => {
@@ -182,7 +186,15 @@ export function createTeamApp(db: Sql) {
   app.get("/api/users", async c => {
     const user = await authenticate(c, db, true);
     requireAdmin(user);
-    return c.json({ users: await db.query("SELECT id,email,name,role,disabled,created_at FROM users WHERE team_id=$1 ORDER BY created_at", [user.team_id]) });
+    return c.json({ users: await db.query("SELECT id,email,name,role,disabled,created_at FROM users WHERE team_id=$1 AND deleted_at IS NULL ORDER BY created_at", [user.team_id]) });
+  });
+  app.get("/api/users/:id", async c => {
+    const user = await authenticate(c, db, true);
+    requireAdmin(user);
+    const [account] = await db.query("SELECT id,email,name,role,disabled,created_at FROM users WHERE id=$1 AND team_id=$2 AND deleted_at IS NULL",
+      [inputId(c.req.param("id")), user.team_id]);
+    if (!account) throw new AppError("not_found", 404);
+    return c.json({ user: account });
   });
   app.post("/api/users", async c => {
     const user = await authenticate(c, db, true);
@@ -198,11 +210,41 @@ export function createTeamApp(db: Sql) {
     const user = await authenticate(c, db, true);
     requireAdmin(user);
     const id = inputId(c.req.param("id"));
-    const body = await json(c, z.object({ disabled: z.boolean() }));
+    const body = await json(c, accountSchema.extend({ role: z.enum(["admin", "member"]), disabled: z.boolean() }).partial().strict()
+      .refine(value => Object.keys(value).length > 0));
+    if (id === user.id && (body.disabled === true || body.role === "member")) throw new AppError("forbidden", 403);
+    await db.transaction(async tx => {
+      const changed = await tx.query(`UPDATE users SET name=COALESCE($1,name),email=COALESCE($2,email),
+        role=COALESCE($3,role),disabled=COALESCE($4,disabled),password_hash=COALESCE($5,password_hash)
+        WHERE id=$6 AND team_id=$7 AND deleted_at IS NULL RETURNING id`,
+        [body.name ?? null, body.email ?? null, body.role ?? null, body.disabled ?? null,
+          body.password ? hashPassword(body.password) : null, id, user.team_id]);
+      if (!changed.length) throw new AppError("not_found", 404);
+      if (body.password || body.disabled === true) {
+        await tx.query("DELETE FROM sessions WHERE user_id=$1", [id]);
+        await tx.query("UPDATE devices SET revoked_at=$1 WHERE user_id=$2 AND revoked_at IS NULL", [Date.now(), id]);
+      }
+      await audit(tx, user, null, id, body.password ? "user_password_reset" : body.disabled !== undefined ? body.disabled ? "user_disabled" : "user_enabled" : "user_updated");
+    });
+    notifyAccess(id);
+    return c.json({ ok: true });
+  });
+  app.delete("/api/users/:id", async c => {
+    const user = await authenticate(c, db, true);
+    requireAdmin(user);
+    const id = inputId(c.req.param("id"));
     if (id === user.id) throw new AppError("forbidden", 403);
-    const changed = await db.query("UPDATE users SET disabled=$1 WHERE id=$2 AND team_id=$3 RETURNING id", [body.disabled, id, user.team_id]);
-    if (!changed.length) throw new AppError("not_found", 404);
-    await audit(db, user, null, id, body.disabled ? "user_disabled" : "user_enabled");
+    await db.transaction(async tx => {
+      const changed = await tx.query(`UPDATE users SET deleted_at=$1,disabled=TRUE,password_hash='',email=$2
+        WHERE id=$3 AND team_id=$4 AND deleted_at IS NULL RETURNING id`,
+        [Date.now(), `deleted-${id}@starmem.invalid`, id, user.team_id]);
+      if (!changed.length) throw new AppError("not_found", 404);
+      await tx.query("DELETE FROM sessions WHERE user_id=$1", [id]);
+      await tx.query("DELETE FROM project_members WHERE user_id=$1", [id]);
+      await tx.query("UPDATE devices SET revoked_at=$1 WHERE user_id=$2 AND revoked_at IS NULL", [Date.now(), id]);
+      await audit(tx, user, null, id, "user_deleted");
+    });
+    notifyAccess(id);
     return c.json({ ok: true });
   });
   app.get("/api/projects/:id/members", async c => {
@@ -218,10 +260,11 @@ export function createTeamApp(db: Sql) {
     await requireProject(db, user, id, true);
     const body = await json(c, z.object({ user_id: z.uuid(), role: z.enum(["admin", "member"]).default("member") }));
     if (body.user_id === user.id && body.role !== "admin") throw new AppError("forbidden", 403);
-    const [member] = await db.query("SELECT id FROM users WHERE id=$1 AND team_id=$2 AND NOT disabled", [body.user_id, user.team_id]);
+    const [member] = await db.query("SELECT id FROM users WHERE id=$1 AND team_id=$2 AND NOT disabled AND deleted_at IS NULL", [body.user_id, user.team_id]);
     if (!member) throw new AppError("not_found", 404);
     await db.query("INSERT INTO project_members VALUES ($1,$2,$3,$4) ON CONFLICT(project_id,user_id) DO UPDATE SET role=EXCLUDED.role", [id, body.user_id, body.role, Date.now()]);
     await audit(db, user, id, body.user_id, "member_added");
+    notifyAccess(body.user_id);
     return c.json({ ok: true });
   });
   app.delete("/api/projects/:id/members/:userId", async c => {
@@ -232,6 +275,7 @@ export function createTeamApp(db: Sql) {
     if (memberId === user.id) throw new AppError("forbidden", 403);
     await db.query("DELETE FROM project_members WHERE project_id=$1 AND user_id=$2", [id, memberId]);
     await audit(db, user, id, memberId, "member_removed");
+    notifyAccess(memberId);
     return c.json({ ok: true });
   });
   app.get("/api/projects/:id/repos", async c => {

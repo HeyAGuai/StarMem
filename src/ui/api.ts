@@ -16,6 +16,7 @@ export async function api(path: string, body?: unknown, method?: string, extra?:
   }
   let value: any;
   try { value = await response.json(); } catch { throw new ApiError("internal_error", response.status); }
+  if (signal?.aborted) throw new ApiError("requestCancelled", 0);
   if (!response.ok) throw new ApiError(value.error?.code || "error", response.status);
   return value;
 }

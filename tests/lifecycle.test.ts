@@ -125,15 +125,16 @@ test("local review history and replacement links survive subsequent reviews", as
   finally { reopened.close(); }
 });
 
-test.each(["event", "output"] as const)("privacy activity identifies %s and keeps the memory local", async scope => {
+test.each(["event", "output"] as const)("private %s labels preserve sanitized project knowledge", async scope => {
   const { dir, store } = fixture();
   store.capture({ id: "one", session_id: "one", cwd: dir, agent: "codex", event: "Stop",
     content: scope === "event" ? "<private>fictional-input-marker</private>" : "Verified decision" });
   const [memory] = await observeSession(store, "one", async () =>
     `<observation><type>decision</type><title>Project decision</title><narrative>${scope === "output" ? "<private>fictional-output-marker</private>" : "Verified behavior"}</narrative></observation>`);
-  expect(memory.state).toBe("local_only");
+  expect(memory.state).toBe("pending_classification");
   const activity = store.activity(memory.id).activity;
-  expect(activity.find(event => event.kind === "privacy")?.privacy_scope).toBe(scope);
+  expect(activity.find(event => event.kind === "privacy")?.status).toBe("passed");
+  expect(memory.summary).not.toContain("<private>");
   expect(JSON.stringify(activity).includes("fictional-")).toBe(false);
 });
 
@@ -143,7 +144,7 @@ test("private model output does not block an independent public observation in t
   const memories = await observeSession(store, "one", async () =>
     "<observation><type>decision</type><title>Private decision</title><narrative><private>fictional-private-fact</private></narrative></observation>" +
     "<observation><type>decision</type><title>Public decision</title><narrative>Use repository membership.</narrative></observation>");
-  expect(memories.find(memory => memory.title === "Private decision")?.state).toBe("local_only");
+  expect(memories.find(memory => memory.title === "Private decision")?.state).toBe("pending_classification");
   expect(memories.find(memory => memory.title === "Public decision")?.state).toBe("pending_classification");
 });
 

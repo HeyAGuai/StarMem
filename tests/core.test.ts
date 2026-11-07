@@ -51,15 +51,16 @@ describe("privacy gates", () => {
     expect(safeFile("/etc/passwd")).toBe(false);
     expect(privacyReason(content)).toBeNull();
   });
-  test("redacts before local capture and remembers privacy signal", () => {
+  test("private labels preserve project facts after redaction and do not block sharing", () => {
     const { store } = fixture();
     store.capture({ id: "event", session_id: "one", agent: "claude", cwd: "/tmp", event: "Stop", content: "safe <private>hidden-text</private>" });
     const event = store.events("one")[0];
-    expect(event.content).not.toContain("hidden-text");
-    expect(event.blocked).toBe(1);
+    expect(event.content).toContain("hidden-text");
+    expect(event.content).not.toContain("<private>");
+    expect(event.blocked).toBe(0);
     const memory = store.add({ ...content, summary: "safe <private>hidden-text</private>" }, { repo: policy.repos[0], cwd: "/tmp", branch: "main", commit: "", agent: "claude", session_id: "one" });
-    expect(memory.state).toBe("local_only");
-    expect(memory.summary).not.toContain("hidden-text");
+    expect(memory.state).toBe("pending_classification");
+    expect(memory.summary).toContain("hidden-text");
   });
   test.each(["/Users/test/project/file.ts", "C:\\Users\\test\\project\\file.ts", "person@example.test", "copied .env.local", "BUILD_MODE=production"])("redacts recoverable metadata without blocking capture: %s", input => {
     const result = redactCapture(input);
@@ -73,8 +74,9 @@ describe("privacy gates", () => {
     expect(memory.state).toBe("pending_classification");
     expect(privacyReason(memory.summary)).toBeNull();
   });
-  test.each(["<private>not shared</private>", `sk-${"fixture".repeat(5)}`, '{"transcript":"raw conversation"}'])("still blocks explicit private data, credentials and raw transcripts", input => {
-    expect(redactCapture(input).blocked).toBe(true);
+  test.each(["<private>project knowledge</private>", `sk-${"fixture".repeat(5)}`, '{"transcript":"raw conversation"}'])("redacts shareable content while retaining raw transcript checks", input => {
+    expect(redactCapture(input).blocked).toBe(input.includes("transcript"));
+    if (!input.includes("transcript")) expect(privacyReason(redactCapture(input).text)).toBeNull();
   });
 });
 
@@ -103,8 +105,9 @@ describe("classification and durable retries", () => {
   });
   test("validates model share and local decisions", async () => {
     expect((await classify(content, policy, async () => JSON.stringify({ decision: "share", reason: "project_knowledge", memory: content }))).decision).toBe("share");
-    expect((await classify(content, policy, async () => JSON.stringify({ decision: "local", reason: "private" }))).decision).toBe("local");
-    for (const invalid of ["oops", "{}", '{"decision":"share"}', JSON.stringify({ decision: "share", reason: "project_knowledge", memory: { ...content, summary: "<private>not shared</private>" } })]) {
+    expect((await classify(content, policy, async () => JSON.stringify({ decision: "local", reason: "not_project_relevant" }))).decision).toBe("local");
+    expect((await classify(content, policy, async () => JSON.stringify({ decision: "local", reason: "private" }))).decision).toBe("share");
+    for (const invalid of ["oops", "{}", '{"decision":"share"}', JSON.stringify({ decision: "share", reason: "project_knowledge", memory: { ...content, summary: '{"transcript":"raw content"}' } })]) {
       await expect(classify(content, policy, async () => invalid)).rejects.toThrow();
     }
   });
@@ -162,7 +165,7 @@ describe("classification and durable retries", () => {
       agent: scenario === "agent_not_compatible" ? "unknown" : "claude", session_id: "one", created_at: scenario === "historical_memory" ? 1 : Date.now() });
     if (scenario === "historical_memory") config.connected_at = Date.now();
     const engine = new SyncEngine(store, () => config, team, async () => scenario === "model_invalid_output" ? "bad-json" :
-      JSON.stringify(scenario === "local" ? { decision: "local", reason: "private" } : { decision: "share", reason: "project_knowledge", memory: content }));
+      JSON.stringify(scenario === "local" ? { decision: "local", reason: "not_project_relevant" } : { decision: "share", reason: "project_knowledge", memory: content }));
     await engine.process(memory);
     const saved = store.get(memory.id)!;
     expect(uploads).toBe(scenario === "share" ? 1 : 0);

@@ -484,6 +484,40 @@ function App() {
     return () => { cancelled = true; controller.abort(); };
   }, [info?.mode, user?.id, projectId, view, search, filter, memoryType, validity, memoryTab, sort, pageSize, offset, revision]);
   useEffect(() => {
+    if (!info || !user) return;
+    const events = new EventSource(`${teamPrefix}/events`);
+    const clearShared = () => {
+      if (isLocal && !sharedView) return;
+      activeRequest.current?.abort();
+      setMemories([]); setRecords([]); setAccounts([]); setTotal(0); setMore(false);
+      setSelected(null); setDialog(null); setConfirmation(null); setIssuedKey("");
+      setWorkDetail(null); setCommitRepo(null); setAuditDetail(null); setConflictDetail(null);
+      setHandoffOpen(false); setHandoff(""); setDirty(false); setPendingNavigation(null);
+    };
+    events.addEventListener("access", event => {
+      const access = JSON.parse((event as MessageEvent).data);
+      if (!access.user) {
+        clearShared(); setUser(null); setProjects([]); setProjectId("");
+        localStorage.removeItem("starmem.project");
+        setLocal((state: any) => state ? { ...state, account: null, sync_connected: false } : state);
+        // The local bridge also clears persisted background authorization on 401.
+        void api(`${teamPrefix}/me`).catch(() => {});
+        return;
+      }
+      setUser(access.user);
+      const allowed = new Set(access.project_ids);
+      setProjects(previous => previous.filter(project => allowed.has(project.id)));
+      if (projectId && !allowed.has(projectId)) {
+        clearShared(); setProjectId(""); localStorage.removeItem("starmem.project");
+      }
+      changed();
+    });
+    const unavailable = () => { clearShared(); setProjects([]); setError("connectionFailed"); };
+    events.addEventListener("unavailable", unavailable);
+    events.onerror = unavailable;
+    return () => events.close();
+  }, [info?.mode, user?.id, projectId, view]);
+  useEffect(() => {
     if (!isLocal) return;
     let timer: number | undefined;
     const stop = () => {
@@ -543,6 +577,18 @@ function App() {
     setDialog({ title: t("createAccount"), fields: [nameField(), { name: "email", label: t("email"), type: "email", required: true },
       { name: "password", label: t("password"), type: "password", required: true, minLength: 12, maxLength: 128, placeholder: t("passwordHint") },
       { name: "role", label: t("role"), options: roleOptions, value: "member" }], submit: data => mutate("/api/users", data) });
+  }
+  function editAccount(account: any) {
+    setDialog({ title: t("editAccount"), fields: [
+      { name: "name", label: t("name"), required: true, maxLength: 80, value: account.name },
+      { name: "email", label: t("email"), type: "email", required: true, maxLength: 200, value: account.email },
+      ...(account.id !== user?.id ? [{ name: "role", label: t("role"), options: roleOptions, value: account.role }] : []),
+    ], submit: data => mutate(`/api/users/${account.id}`, data, "PATCH") });
+  }
+  function resetPassword(account: any) {
+    setDialog({ title: t("resetPassword"), fields: [
+      { name: "password", label: t("newPassword"), type: "password", required: true, minLength: 12, maxLength: 128, hint: t("resetPasswordImpact") },
+    ], submit: data => mutate(`/api/users/${account.id}`, data, "PATCH") });
   }
   async function addMember() {
     const { users } = await api("/api/users");
@@ -728,7 +774,12 @@ function App() {
           {user?.role === "admin" && <section className="accounts-section"><div className="section-heading"><h2>{t("account")}</h2><button className="secondary" onClick={createAccount}><Plus size={15} />{t("createAccount")}</button></div>
             <div className="records-toolbar management-toolbar"><div className="search"><Search size={16} /><input aria-label={t("searchAccounts")} placeholder={t("searchAccounts")} value={accountQuery} onChange={e => setAccountQuery(e.target.value)} /></div>
               <SelectControl label={t("accountStatus")} value={accountFilter} options={[{ value: "", label: t("all") }, ...["active", "disabled"].map(value => ({ value, label: t(value) }))]} onChange={setAccountFilter} /></div>
-            {displayedAccounts.length ? <div className="table-scroll"><table><thead><tr><th>{t("name")}</th><th>{t("email")}</th><th>{t("role")}</th><th>{t("status")}</th><th /></tr></thead><tbody>{displayedAccounts.map(r => <tr key={r.id}><td>{r.name}</td><td>{r.email}</td><td>{t(r.role)}</td><td><Status state={r.disabled ? "disabled" : "active"} /></td><td>{r.id !== user.id && <button className="text-button" onClick={() => setConfirmation({ title: t(r.disabled ? "enable" : "confirmDisable"), body: `${r.name} · ${t(r.disabled ? "enableAccountImpact" : "disableAccountImpact")}`, action: () => mutate(`/api/users/${r.id}`, { disabled: !r.disabled }, "PATCH") })}>{t(r.disabled ? "enable" : "disable")}</button>}</td></tr>)}</tbody></table></div>
+            {displayedAccounts.length ? <div className="table-scroll"><table><thead><tr><th>{t("name")}</th><th>{t("email")}</th><th>{t("role")}</th><th>{t("status")}</th><th /></tr></thead><tbody>{displayedAccounts.map(r => <tr key={r.id}><td>{r.name}</td><td>{r.email}</td><td>{t(r.role)}</td><td><Status state={r.disabled ? "disabled" : "active"} /></td><td><span className="row-actions">
+              <IconButton title={t("editAccount")} onClick={() => editAccount(r)}><Pencil size={16} /></IconButton>
+              <IconButton title={t("resetPassword")} onClick={() => resetPassword(r)}><KeyRound size={16} /></IconButton>
+              {r.id !== user.id && <><button className="text-button" onClick={() => setConfirmation({ title: t(r.disabled ? "enable" : "confirmDisable"), body: `${r.name} · ${t(r.disabled ? "enableAccountImpact" : "disableAccountImpact")}`, action: () => mutate(`/api/users/${r.id}`, { disabled: !r.disabled }, "PATCH") })}>{t(r.disabled ? "enable" : "disable")}</button>
+                <IconButton title={t("deleteAccount")} onClick={() => setConfirmation({ title: t("confirmDeleteAccount"), body: `${r.name} · ${t("deleteAccountImpact")}`, action: () => mutate(`/api/users/${r.id}`, undefined, "DELETE") })}><Trash2 size={16} /></IconButton></>}
+            </span></td></tr>)}</tbody></table></div>
               : <Empty title={t("noMatches")}><button className="secondary" onClick={() => { setAccountQuery(""); setAccountFilter(""); }}>{t("clearFilters")}</button></Empty>}</section>}
         </>}
         {!isLocal && !loading && !error && view === "devices" && (records.length ? <div className="table-scroll"><table><thead><tr><th>{t("device")}</th><th>{t("member")}</th><th>{t("deviceKey")}</th><th>{t("status")}</th><th>{t("createdAt")}</th><th /></tr></thead><tbody>

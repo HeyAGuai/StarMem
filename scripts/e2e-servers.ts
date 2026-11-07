@@ -20,11 +20,12 @@ store.add({ title: "隔离测试：项目记忆按仓库识别", type: "decision
 store.add({ title: "隔离测试：模型失败后暂存重试", type: "bugfix", summary: "模型不可用时，记忆保留在本地等待下一次处理。", facts: [], decisions: [], fixes: [], constraints: [], files: [] },
   { repo: "github.com/starmem-fixture/app", cwd: dir, branch: "main", commit: "", agent: "codex", session_id: "fixture" });
 const local = createLocalApp(store, join(dir, "local"), dir);
-const localServer = Bun.serve({ hostname: "127.0.0.1", port: 37820, fetch: local.app.fetch });
+const localServer = Bun.serve({ hostname: "127.0.0.1", port: 37820, idleTimeout: 60, fetch: local.app.fetch });
 const team = createTeamApp(db);
-const teamServer = Bun.serve({ hostname: "127.0.0.1", port: 37821, fetch: team.fetch });
+const teamServer = Bun.serve({ hostname: "127.0.0.1", port: 37821, idleTimeout: 60,
+  fetch: request => team.fetch(request, { ip: request.headers.get("X-E2E-Client") || "local" }) });
 const stop = async () => {
-  await localServer.stop(); await teamServer.stop(); store.close(); await db.close();
+  await localServer.stop(true); await teamServer.stop(true); store.close(); await db.close();
   rmSync(dir, { recursive: true }); process.exit(0);
 };
 process.on("SIGINT", stop);

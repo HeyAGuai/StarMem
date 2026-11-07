@@ -138,9 +138,13 @@ test("failed enrollment leaves configuration intact; repeated login reuses the a
   });
   expect(await cli.exited).toBe(1);
   expect(await new Response(cli.stderr).text()).toBe("StarMem: invalid_input\n");
+  const upstreamCookie = readSecrets(f.dir).account!.cookie;
   await f.remote(`/api/users/${f.ids[0]}`, { disabled: true }, f.admin, "PATCH");
   expect((await f.request("/api/local/team/projects", undefined, second)).status).toBe(401);
   expect(teamKey(f.dir)).toBe("");
+  await f.remote(`/api/users/${f.ids[0]}`, { disabled: false }, f.admin, "PATCH");
+  expect((await f.remote("/api/me", undefined, upstreamCookie)).status).toBe(401);
+  await expect(new TeamClient(f.url, key).call("/v1/team/status")).rejects.toThrow("unauthorized");
 });
 
 test("an account change while classification is pending cannot upload the previous account's memory", async () => {
@@ -157,4 +161,86 @@ test("an account change while classification is pending cannot upload the previo
   });
   await engine.process(memory);
   expect(uploads).toBe(0); expect(f.store.get(memory.id)?.reason).toBe("team_not_configured");
+});
+
+function accessReader(response: Response) {
+  const reader = response.body!.getReader(), decoder = new TextDecoder();
+  let buffer = "";
+  return { close: () => reader.cancel(), next: async () => {
+    while (true) {
+      const boundary = buffer.indexOf("\n\n");
+      if (boundary >= 0) {
+        const event = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
+        const data = event.split("\n").find(line => line.startsWith("data: "));
+        if (data) return JSON.parse(data.slice(6));
+      } else {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("access_stream_closed");
+        buffer += decoder.decode(value, { stream: true });
+      }
+    }
+  } };
+}
+
+test("team and local clients receive project removal, grants and account deletion immediately", async () => {
+  const f = await fixture(), cookie = await f.login();
+  const remote = accessReader(await f.remote("/api/events", undefined, readSecrets(f.dir).account!.cookie));
+  const local = accessReader(await f.request("/api/local/team/events", undefined, cookie));
+  try {
+    expect((await remote.next()).project_ids).toEqual([f.projects[0]]);
+    expect((await local.next()).project_ids).toEqual([f.projects[0]]);
+    await f.remote(`/api/projects/${f.projects[0]}/members/${f.ids[0]}`, undefined, f.admin, "DELETE");
+    expect((await remote.next()).project_ids).toEqual([]);
+    expect((await local.next()).project_ids).toEqual([]);
+    await f.remote(`/api/projects/${f.projects[1]}/members`, { user_id: f.ids[0] }, f.admin);
+    expect((await remote.next()).project_ids).toEqual([f.projects[1]]);
+    expect((await local.next()).project_ids).toEqual([f.projects[1]]);
+    expect((await f.remote(`/api/users/${f.ids[0]}`, undefined, f.admin, "DELETE")).status).toBe(200);
+    expect((await remote.next()).user).toBeNull();
+    expect((await local.next()).user).toBeNull();
+    expect((await f.request("/api/local/team/me", undefined, cookie)).status).toBe(401);
+    expect(teamKey(f.dir)).toBe("");
+  } finally { await remote.close(); await local.close(); }
+}, 10000);
+
+test("account CRUD enforces administrators, validates edits, invalidates reset credentials and retains shared memories on deletion", async () => {
+  const f = await fixture();
+  await f.login();
+  const old = readSecrets(f.dir), memberCookie = old.account!.cookie, id = f.ids[0];
+  for (const [method, path, body] of [
+    ["GET", "/api/users", undefined], ["GET", `/api/users/${id}`, undefined],
+    ["PATCH", `/api/users/${id}`, { name: "forbidden" }], ["DELETE", `/api/users/${id}`, undefined],
+  ] as const) expect((await f.remote(path, body, memberCookie, method)).status).toBe(403);
+  const adminId = (await (await f.remote("/api/me", undefined, f.admin)).json() as any).user.id;
+  expect((await f.remote(`/api/users/${adminId}`, undefined, f.admin, "DELETE")).status).toBe(403);
+  expect((await f.remote(`/api/users/${adminId}`, { role: "member" }, f.admin, "PATCH")).status).toBe(403);
+  for (const body of [{}, { name: "" }, { email: "invalid" }, { password: "short" }, { role: "invalid" }])
+    expect((await f.remote(`/api/users/${id}`, body, f.admin, "PATCH")).status).toBe(400);
+  expect((await f.remote(`/api/users/${id}`, { email: "bob@example.test" }, f.admin, "PATCH")).status).toBe(409);
+  expect((await f.remote(`/api/users/${id}`, { name: "Updated", email: "updated@example.test", role: "admin" }, f.admin, "PATCH")).status).toBe(200);
+  const profile = await (await f.remote(`/api/users/${id}`, undefined, f.admin)).json() as any;
+  expect(profile.user.name).toBe("Updated"); expect(profile.user.role).toBe("admin");
+  expect(Object.keys(profile.user).sort()).toEqual(["created_at", "disabled", "email", "id", "name", "role"]);
+  const upload = await f.remote("/v1/team/memories/batch", { memories: [{
+    ...content, client_memory_id: crypto.randomUUID(), repo: "github.com/account/alice", branch: "main", commit: "",
+    agent: "codex", created_at: Date.now(), policy_version: 1,
+  }] }, "", "POST");
+  // A browser session or a missing key cannot substitute for device authorization.
+  expect(upload.status).toBe(401);
+  const team = new TeamClient(f.url, old.device_key!);
+  await team.call("/v1/team/memories/batch", { memories: [{ ...content, client_memory_id: crypto.randomUUID(),
+    repo: "github.com/account/alice", branch: "main", commit: "", agent: "codex", created_at: Date.now(), policy_version: 1 }] });
+  const replacement = `B2!${crypto.randomUUID()}`;
+  expect((await f.remote(`/api/users/${id}`, { password: replacement }, f.admin, "PATCH")).status).toBe(200);
+  expect((await f.remote("/api/me", undefined, memberCookie)).status).toBe(401);
+  await expect(team.call("/v1/team/status")).rejects.toThrow("unauthorized");
+  expect((await f.remote("/api/auth/login", { email: "updated@example.test", password: f.password })).status).toBe(401);
+  expect((await f.remote("/api/auth/login", { email: "updated@example.test", password: replacement })).status).toBe(200);
+  expect((await f.remote(`/api/users/${id}`, undefined, f.admin, "DELETE")).status).toBe(200);
+  expect((await f.remote(`/api/users/${id}`, undefined, f.admin)).status).toBe(404);
+  expect((await f.remote(`/api/users/${id}`, { disabled: false }, f.admin, "PATCH")).status).toBe(404);
+  expect((await f.remote("/api/auth/login", { email: "updated@example.test", password: replacement })).status).toBe(401);
+  expect((await f.db.query("SELECT count(*)::int AS total FROM memories WHERE user_id=$1", [id]))[0].total).toBe(1);
+  expect((await f.db.query("SELECT count(*)::int AS total FROM project_members WHERE user_id=$1", [id]))[0].total).toBe(0);
+  expect((await f.remote("/api/users", { name: "Replacement", email: "updated@example.test", password: replacement }, f.admin)).status).toBe(201);
 });

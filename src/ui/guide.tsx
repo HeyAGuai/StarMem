@@ -15,13 +15,14 @@ const content = {
       { title: "创建账号与团队", summary: "管理员只需初始化一次，成员使用分配的账号登录。", steps: [
         ["首次部署", "在「设置管理员账号」中填写姓名、邮箱和至少12位密码，点击「继续」。在第二步填写团队名称和部署人员提供的初始化凭证。"],
         ["已有团队", "已有管理员时会直接显示登录页。使用邮箱和密码登录；普通成员账号由团队管理员在「成员 → 账号」创建。"],
+        ["管理账号", "账号列表支持编辑、重置密码、停用/启用和删除。停用、删除和重置密码会撤销旧登录与设备授权；删除保留已有团队记忆。"],
         ["凭证用途", "账号邮箱和密码用于网页登录与本机登录；初始化凭证只用于首次创建团队；模型密钥另在本机设置。用户无需填写设备密钥。"],
       ], note: "初始化凭证不正确：向部署人员索取部署令牌，不要填写管理员密码。没有账号：联系团队管理员。" },
       { title: "项目、仓库与成员", summary: "先确定项目范围，再登记仓库与成员。", steps: [
         ["创建项目", "在「项目」点击「新建项目」，填写名称和描述。一个业务项目可以同时关联前端、服务端和管理端仓库。"],
         ["登记仓库", "在项目目录运行下方命令，将得到的 origin 地址登记到「仓库 → 添加仓库」。支持 HTTPS 和 SSH 地址，无需填写本机目录。"],
         ["加入成员", "团队管理员先在「成员 → 账号」创建账号，再在当前项目点击「添加成员」。团队账号存在不代表已获得项目权限。"],
-      ], code: commands.repo, note: "看不到项目：请管理员把你的账号加入该项目。管理员也需要项目成员关系才能读取项目记忆。" },
+      ], code: commands.repo, note: "项目授权变更会实时更新已登录页面，撤销后立即清除该项目的共享内容。管理员也需要项目成员关系才能读取项目记忆。" },
       { title: "安装本机与连接团队", summary: "团队后台保存共享摘要，本机服务负责个人记忆与模型调用。", steps: [
         ["准备运行环境", "需要 Git、Bun 1.3+、Node.js 20+，以及此私有仓库的读取权限。执行下方命令，保持终端中的本机服务运行。"],
         ["登录账号", "在本机看板点击「登录团队」，填写 https://agent.starai.chat、邮箱和密码，即可查看管理员分配的项目。同步与 MCP 自动连接，重启本机服务保留登录。"],
@@ -36,7 +37,7 @@ const content = {
         ["本机记忆", "在「本机私有」查看摘要，在「上传队列」查看等待判定、重试或共享结果。手工新增的记忆只在本机保存。"],
         ["项目查询", "在团队后台选择项目，再搜索「项目记忆」。打开记录可查看作者、仓库、相关文件及摘要。Agent 可通过只读 MCP 查询当前仓库的简报。"],
         ["撤回内容", "打开自己上传的记忆，点击「撤回」并确认；项目管理员也能删除项目内记忆。在线正文删除后不再参与查询，旧备份按保留期过期。"],
-      ], note: "只有通过本机隐私预检与模型共享判定的新摘要才会上传。模型失败时等待重试，不会绕过判定。原始会话与工具输出不发送给团队服务器。" },
+      ], note: "私有项目知识可在密钥、密码、身份证等敏感值脱敏后进入共享判定。升级一次性重新评估旧私有摘要，仍遵守加入时间与撤回限制。原始会话与工具输出不直接上传。" },
       { title: "常见问题", summary: "按现象找到下一步检查位置。", steps: [
         ["没有共享记忆", "检查当前 Git origin 是否已登记、账号是否加入项目、本机是否连接团队、模型是否配置。旧记忆和手工笔记不自动共享。"],
         ["登录失效", "重新使用邮箱和密码登录。若账号停用或项目不可见，请联系管理员检查账号状态与项目分配，无需重新填写设备密钥。"],
@@ -52,13 +53,14 @@ const content = {
       { title: "Accounts & team", summary: "Administrators initialize once. Members sign in with assigned accounts.", steps: [
         ["First deployment", "Enter your name, email and a password of at least 12 characters, then Continue. Enter the team name and the setup token supplied by the deployment administrator."],
         ["Existing team", "An initialized team shows the sign-in form. Team administrators create member accounts under Members → Account."],
+        ["Manage accounts", "Edit accounts, reset passwords, disable/enable or delete them in the account list. Disabling, deleting or resetting a password revokes existing sessions and device access. Existing team memories are retained."],
         ["Separate credentials", "Email and password sign in to the website and local client. The setup token initializes the team once. Users do not need a device key. Configure model keys separately on the computer."],
       ], note: "Incorrect setup token: ask the deployment administrator for the deployment token. Do not use your password. No account: contact your team administrator." },
       { title: "Projects & membership", summary: "Define the project boundary, then register repositories and members.", steps: [
         ["Create a project", "Open Projects → New project. One business project can contain frontend, backend and administration repositories."],
         ["Register origins", "Run the command below in your project. Add its Git origin under Repositories → Add repository. HTTPS and SSH origins are accepted; local folder paths are not needed."],
         ["Add members", "A team administrator creates accounts under Members → Account, then adds them to the selected project. An account alone does not grant project access."],
-      ], code: commands.repo, note: "Missing project: ask an administrator to add you. Team administrators also need project membership to read project memories." },
+      ], code: commands.repo, note: "Membership changes update signed-in pages immediately; removing access clears the project's shared content. Team administrators also need project membership to read project memories." },
       { title: "Local installation", summary: "The team server stores shared summaries. Local services handle private memories and model calls.", steps: [
         ["Prepare your computer", "Install Git, Bun 1.3+ and Node.js 20+. You need read access to this private repository. Run the commands below and keep the local service running."],
         ["Sign in", "Click Sign in to team locally and enter https://agent.starai.chat, your email and password. Assigned projects, synchronization and MCP connect automatically. Login survives service restarts."],
@@ -73,7 +75,7 @@ const content = {
         ["Local memories", "Browse Private memories and inspect the Upload queue for classification or retry states. Manually added notes stay local."],
         ["Project search", "Select a project and search Project memories. Open a record for its author, origin, related files and summary. Agents can read the current repository brief through MCP."],
         ["Retract a memory", "Open your shared memory and confirm Retract. Project administrators can also delete project memories. Online content stops appearing in search; older backups expire on their retention schedule."],
-      ], note: "Only new summaries passing privacy checks and model classification are uploaded. Model failures retry rather than bypass classification. Raw sessions and tool outputs are not sent to the team server." },
+      ], note: "Private project knowledge may be shared after masking credentials, passwords and personal identifiers. Upgrades re-evaluate old private summaries once, retaining join-time and retraction restrictions. Raw sessions and tool outputs are not uploaded directly." },
       { title: "Troubleshooting", summary: "Start with the symptom and check the relevant configuration.", steps: [
         ["No shared memories", "Check the Git origin allowlist, project membership, device connection and local model configuration. Old memories and manual notes do not automatically share."],
         ["Expired login", "Sign in again with email and password. Ask the administrator to check account status and project assignment. No manual device key is required."],

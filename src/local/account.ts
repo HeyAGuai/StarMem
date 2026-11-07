@@ -102,6 +102,21 @@ export function mountAccount(app: Hono, dir: string, request: typeof fetch = fet
     if (account) await revoke(account);
     return c.json({ ok: true });
   });
+  app.get("/api/local/team/events", async c => {
+    const account = session(c);
+    let response: Response;
+    try {
+      response = await request(`${account.url}/api/events`, {
+        headers: { Cookie: account.cookie, Origin: new URL(account.url).origin },
+        redirect: "error", signal: c.req.raw.signal,
+      });
+    } catch { throw new AppError("team_unavailable", 503); }
+    if (!response.ok) {
+      if (response.status === 401) disconnect(account);
+      throw new AppError(response.status === 401 ? "unauthorized" : "team_unavailable", response.status);
+    }
+    return new Response(response.body, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no" } });
+  });
   app.all("/api/local/team/*", async c => {
     const path = new URL(c.req.url).pathname.slice("/api/local/team".length);
     const uuid = "[0-9a-f-]{36}";
