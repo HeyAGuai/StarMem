@@ -19,6 +19,11 @@ store.add({ title: "隔离测试：项目记忆按仓库识别", type: "decision
   { repo: "github.com/starmem-fixture/app", cwd: dir, branch: "main", commit: "", agent: "claude", session_id: "fixture" });
 store.add({ title: "隔离测试：模型失败后暂存重试", type: "bugfix", summary: "模型不可用时，记忆保留在本地等待下一次处理。", facts: [], decisions: [], fixes: [], constraints: [], files: [] },
   { repo: "github.com/starmem-fixture/app", cwd: dir, branch: "main", commit: "", agent: "codex", session_id: "fixture" });
+for (const [repo, cwd] of [["github.com/starmem-fixture/second-project", join(dir, "second")], ["", join(dir, "local-notes")], ["", ""]]) {
+  const memory = store.add({ title: "项目筛选历史记录", type: "discovery", summary: "用于验证私有记忆为空的项目仍可选择。", facts: [], decisions: [], fixes: [], constraints: [], files: [] },
+    { repo, cwd, branch: "", commit: "", agent: "manual", session_id: "fixture-projects" });
+  store.update(memory.id, { state: "retracted" });
+}
 const local = createLocalApp(store, join(dir, "local"), dir);
 const localServer = Bun.serve({ hostname: "127.0.0.1", port: 37820, idleTimeout: 60, fetch: local.app.fetch });
 const team = createTeamApp(db);

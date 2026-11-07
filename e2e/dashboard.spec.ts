@@ -970,3 +970,101 @@ test("manual preview loses sharing access immediately after project removal or a
   const listing = await (await page.request.get(`${teamUrl}/api/projects/${project.id}/memories`)).json();
   expect(listing.total).toBe(0);
 });
+
+test("signed-out local projects isolate notes, pagination and statistics with persistent selection", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.name));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto(localUrl);
+  await expect(page.getByRole("combobox", { name: "本地项目", exact: true })).toHaveText("全部本地项目");
+  const sharedSelection = await page.evaluate(() => localStorage.getItem("starmem.project"));
+  const projects = (await (await page.request.get(`${localUrl}/api/local/memories?private=1`)).json()).projects;
+  const second = projects.find((p: any) => p.name === "second-project");
+  const directory = projects.find((p: any) => p.kind === "directory");
+  const choose = async (name: string) => {
+    await page.getByRole("combobox", { name: "本地项目", exact: true }).click();
+    await page.getByRole("option", { name, exact: true }).click();
+  };
+  await choose("second-project");
+  await expect(page.getByRole("heading", { name: "暂无记忆", exact: true })).toBeVisible();
+  await expect(page.locator(".topbar-left strong")).toHaveText("second-project");
+  await expect(page.locator(".list-heading>span")).toHaveText("0");
+  await expect(page.getByRole("button", { name: "交接简报", exact: true })).toBeVisible();
+  await choose("未归属");
+  await expect(page.getByRole("heading", { name: "暂无记忆", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "新增记忆", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("标题", { exact: true }).fill("未归属的本机笔记");
+  await dialog.getByLabel("摘要", { exact: true }).fill("未登录也可以按项目创建和查看本机笔记。");
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByRole("heading", { name: "未归属的本机笔记", exact: true })).toBeVisible();
+  for (let n = 1; n <= 12; n++) {
+    expect((await page.request.post(`${localUrl}/api/local/memories?local_project=${second.id}`, {
+      headers: { Origin: localUrl }, data: { title: `第二项目笔记 ${n}`, summary: "只属于第二个本地项目。",
+        type: n % 2 ? "decision" : "discovery", facts: [], decisions: [], fixes: [], constraints: [], files: [] },
+    })).status()).toBe(201);
+  }
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let started!: () => void;
+  const requestStarted = new Promise<void>(resolve => { started = resolve; });
+  await page.route("**/api/local/memories?**", async route => {
+    if (new URL(route.request().url()).searchParams.get("local_project") === second.id) {
+      started(); await held;
+    }
+    await route.continue();
+  });
+  await choose("second-project");
+  await requestStarted;
+  await expect(page.locator(".loading-surface")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "未归属的本机笔记", exact: true })).toHaveCount(0);
+  release();
+  await expect(page.locator(".memory-row")).toHaveCount(12);
+  await page.unroute("**/api/local/memories?**");
+  await expect(page.locator(".list-heading>span")).toHaveText("12");
+  await expect(page.locator(".stat").filter({ hasText: "本机私有" }).locator("strong")).toHaveText("12");
+  await page.getByRole("combobox", { name: "每页条数", exact: true }).click();
+  await page.getByRole("option", { name: "每页 10 条", exact: true }).click();
+  await expect(page.locator(".memory-row")).toHaveCount(10);
+  await page.getByRole("button", { name: "下一页", exact: true }).click();
+  await expect(page.locator(".memory-row")).toHaveCount(2);
+  await expect(page.locator(".pagination")).toContainText("11–12 / 12");
+  await page.screenshot({ path: join(output, "local-project-desktop.png"), animations: "disabled", fullPage: true });
+  await choose("未归属");
+  await expect(page.locator(".memory-row")).toHaveCount(1);
+  await expect(page.locator(".pagination")).toContainText("1–1 / 1");
+  await expect(page.getByRole("button", { name: "上一页", exact: true })).toBeDisabled();
+  await page.reload();
+  await expect(page.getByRole("combobox", { name: "本地项目", exact: true })).toHaveText("未归属");
+  await expect(page.getByRole("heading", { name: "未归属的本机笔记", exact: true })).toBeVisible();
+  await page.route("**/api/local/memories?**", route => route.fulfill({ status: 503, json: { error: { code: "processing_failed" } } }));
+  await choose("local-notes · 本地目录");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.locator(".memory-row")).toHaveCount(0);
+  await page.unroute("**/api/local/memories?**");
+  await page.getByRole("alert").getByRole("button", { name: "重试", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "暂无记忆", exact: true })).toBeVisible();
+  expect((await page.request.post(`${localUrl}/api/local/memories?local_project=${directory.id}`, {
+    headers: { Origin: localUrl }, data: { title: "普通目录的私有记忆", summary: "无需 Git 仓库也能区分本地目录。",
+      type: "discovery", facts: [], decisions: [], fixes: [], constraints: [], files: [] },
+  })).status()).toBe(201);
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "普通目录的私有记忆", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.getByRole("button", { name: "概览", exact: true }).click();
+  await page.getByRole("combobox", { name: "本地项目", exact: true }).click();
+  await page.screenshot({ path: join(output, "local-project-mobile-menu.png"), animations: "disabled" });
+  await page.getByRole("option", { name: "second-project", exact: true }).click();
+  await expect(page.locator(".sidebar")).not.toHaveClass(/mobile-open/);
+  await expect(page.locator(".list-heading>span")).toHaveText("12");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: join(output, "local-project-mobile.png"), animations: "disabled", fullPage: true });
+  await page.getByLabel("语言").selectOption("en-US");
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await page.getByRole("combobox", { name: "Local project", exact: true }).click();
+  await page.getByRole("option", { name: "All local projects", exact: true }).click();
+  await expect(page.locator(".topbar-left strong")).toHaveText("All local projects");
+  expect(await page.evaluate(() => localStorage.getItem("starmem.project"))).toBe(sharedSelection);
+  expect(errors).toEqual([]);
+});

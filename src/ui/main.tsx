@@ -326,6 +326,9 @@ function App() {
   const [view, setView] = useState(readView);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState(localStorage.getItem("starmem.project") || "");
+  const [localProjects, setLocalProjects] = useState<{ id: string; name: string; repo: string; kind: string; total: number }[]>([]);
+  const [localProjectId, setLocalProjectId] = useState(localStorage.getItem("starmem.localProject") || "");
+  const [localStats, setLocalStats] = useState<Record<string, number>>({});
   const [local, setLocal] = useState<any>(null);
   const [memories, setMemories] = useState<Memory[]>([]);
   const [records, setRecords] = useState<any[]>([]);
@@ -364,6 +367,9 @@ function App() {
   const localMemory = isLocal && !sharedView;
   const teamPrefix = isLocal ? "/api/local/team" : "/api";
   const project = projects.find(p => p.id === projectId);
+  const localProject = localProjects.find(p => p.id === localProjectId);
+  const localProjectLabel = (p: typeof localProject) => !p ? t("allLocalProjects") : p.kind === "unassigned" ? t("unassignedProject")
+    : `${p.name}${p.kind === "directory" ? ` · ${t("directoryProject")}` : ""}${localProjects.some(other => other.id !== p.id && other.name === p.name) ? ` · ${p.repo || p.id.slice(0, 6)}` : ""}`;
   const projectAdmin = project?.member_role === "admin";
   const changed = () => setRevision(n => n + 1);
   const guard = (action: () => void) => dirty ? setPendingNavigation(() => action) : action();
@@ -375,6 +381,15 @@ function App() {
   const selectProject = (id: string) => {
     if (id === projectId) return;
     guard(() => { setRecords([]); setMemories([]); setSelected(null); setProjectId(id); localStorage.setItem("starmem.project", id); setOffset(0); setSearch(""); setQ(""); setFilter(""); setMemoryType(""); setValidity(""); setMemoryTab("all"); setListQuery(""); setListFilter(""); setAccountQuery(""); setAccountFilter(""); });
+  };
+  const selectLocalProject = (id: string) => {
+    if (id === localProjectId) return;
+    guard(() => {
+      activeRequest.current?.abort();
+      setLocalProjectId(id); localStorage.setItem("starmem.localProject", id);
+      setMemories([]); setSelected(null); setTotal(0); setMore(false); setLocalStats({});
+      setOffset(0); setHandoffOpen(false); setHandoff(""); setLoading(true); setMobileNav(false);
+    });
   };
   const mutate = async (path: string, body?: unknown, method?: string) => { await api(path, body, method); changed(); setNotice("saved"); };
 
@@ -459,8 +474,8 @@ function App() {
             }
           }
           if (view !== "settings") {
-            const result = await load(`/api/local/memories?${queryParams}&private=${view === "memories" ? "1" : "0"}&queue=${view === "queue" ? "1" : "0"}`);
-            if (!cancelled) { setMemories(result.memories); setMore(result.more); setTotal(Number.isFinite(result.total) ? result.total : 0); }
+            const result = await load(`/api/local/memories?${queryParams}&local_project=${encodeURIComponent(localProjectId)}&private=${view === "memories" ? "1" : "0"}&queue=${view === "queue" ? "1" : "0"}`);
+            if (!cancelled) { setLocalProjects(result.projects); setLocalStats(result.stats); setMemories(result.memories); setMore(result.more); setTotal(Number.isFinite(result.total) ? result.total : 0); }
           }
         } else {
           if (!user) { setProjects([]); setMemories([]); setTotal(0); return; }
@@ -511,7 +526,7 @@ function App() {
       }
     })();
     return () => { cancelled = true; controller.abort(); };
-  }, [info?.mode, user?.id, projectId, view, search, filter, memoryType, validity, memoryTab, sort, pageSize, offset, revision]);
+  }, [info?.mode, user?.id, projectId, localProjectId, view, search, filter, memoryType, validity, memoryTab, sort, pageSize, offset, revision]);
   useEffect(() => {
     if (!info || !user) return;
     const events = new EventSource(`${teamPrefix}/events`);
@@ -635,7 +650,7 @@ function App() {
     setDialog({ title: t("addNote"), fields: [{ name: "title", label: t("title"), placeholder: t("noteTitle"), required: true },
       { name: "type", label: t("type"), value: "discovery", options: memoryTypes.map(value => ({ value, label: t(value) })) },
       { name: "summary", label: t("summary"), type: "textarea", placeholder: t("noteSummary"), required: true }],
-      submit: data => mutate("/api/local/memories", { ...data, facts: [], decisions: [], fixes: [], constraints: [], files: [] }) });
+      submit: data => mutate(`/api/local/memories${localProjectId ? `?local_project=${encodeURIComponent(localProjectId)}` : ""}`, { ...data, facts: [], decisions: [], fixes: [], constraints: [], files: [] }) });
   }
   function createWorkItem() {
     setDialog({ title: t("newWorkItem"), fields: [
@@ -653,7 +668,7 @@ function App() {
   async function openHandoff() {
     setHandoffOpen(true); setHandoffBusy(true); setHandoffError(""); setHandoff("");
     try {
-      const result = await api(localMemory ? `/api/local/handoff?q=${encodeURIComponent(search)}` : `${teamPrefix}/projects/${projectId}/handoff`);
+      const result = await api(localMemory ? `/api/local/handoff?q=${encodeURIComponent(search)}&local_project=${encodeURIComponent(localProjectId)}` : `${teamPrefix}/projects/${projectId}/handoff`);
       setHandoff(result.brief);
     } catch (e) { setHandoffError(code(e)); } finally { setHandoffBusy(false); }
   }
@@ -680,7 +695,7 @@ function App() {
     { key: "integrations", icon: Globe2, label: "integrations" }, ...(user?.role === "admin" ? [{ key: "devices", icon: KeyRound, label: "devices" }] : []),
     ...(projectAdmin ? [{ key: "audit", icon: ShieldCheck, label: "audit" }, { key: "settings", icon: Settings2, label: "settings" }] : []),
   ];
-  const stats = local?.stats || {};
+  const stats = localMemory && view !== "settings" ? localStats : local?.stats || {};
   const localTotal = Object.values(stats).reduce<number>((sum, n) => sum + Number(n), 0);
   const visibleMemories = isLocal && view === "queue" && !filter ? memories.filter(m => ["pending_classification", "approved", "failed_retrying"].includes(m.state)) : memories;
   const filterRows = (row: any) => {
@@ -708,6 +723,8 @@ function App() {
     : !isLocal && !user ? <><div className="login-language">{language}</div><Login setup={!!info.setup_required} tokenRequired={info.setup_token_required !== false} onLogin={() => { setAuthResolved(false); changed(); }} /></>
     : <div className="app-shell">
       <aside className={`sidebar ${mobileNav ? "mobile-open" : ""}`}><Brand /><div className="workspace-label">{workspaceLabel}</div>
+        {isLocal && ["memories", "queue"].includes(view) && <div className="project-picker"><FolderGit2 size={15} /><SelectControl label={t("localProject")} value={localProjectId}
+          options={[{ value: "", label: t("allLocalProjects") }, ...localProjects.map(p => ({ value: p.id, label: localProjectLabel(p) }))]} onChange={selectLocalProject} searchable /></div>}
         {(!isLocal || sharedView) && <div className="project-picker"><FolderGit2 size={15} /><SelectControl label={t("project")} value={projectId}
           options={projects.length ? projects.map(p => ({ value: p.id, label: p.name })) : [{ value: "", label: t("noProject") }]} onChange={selectProject} searchable /></div>}
         <nav aria-label={t("overview")}>{nav.map(({ key, icon: Icon, label }) => <div className="nav-item" key={key}>
@@ -724,11 +741,11 @@ function App() {
       </aside>
       {mobileNav && <button className="nav-scrim" aria-label={t("close")} onClick={() => setMobileNav(false)} />}
       <div className="app-main"><header className="topbar"><div className="topbar-left"><span className="mobile-menu"><IconButton title={t("overview")} onClick={() => setMobileNav(!mobileNav)}><Menu size={20} /></IconButton></span>
-        <span>{workspaceLabel}</span><span className="breadcrumb-slash">/</span><strong>{isLocal ? local?.context?.repo?.split("/").slice(-1)[0] || t("privateMemories") : project?.name || t("projects")}</strong></div>
+        <span>{workspaceLabel}</span><span className="breadcrumb-slash">/</span><strong>{localMemory ? view === "settings" ? t("settings") : localProjectLabel(localProject) : project?.name || t("projects")}</strong></div>
         <div className="topbar-actions"><IconButton title={t(theme === "dark" ? "lightTheme" : "darkTheme")} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</IconButton><a className="topbar-help" href="#guide" title={t("guide")}><BookOpen size={16} /><span>{t("guide")}</span></a>{language}</div></header>
-        <main className="content panel-enter" key={`${view}-${projectId}`}><div className="page-heading"><div><h1>{title}</h1>{(!isLocal || sharedView) && project?.description && <p className="page-description">{project.description}</p>}</div><div className="heading-actions">
+        <main className="content panel-enter" key={`${view}-${localMemory ? localProjectId : projectId}`}><div className="page-heading"><div><h1>{title}</h1>{(!isLocal || sharedView) && project?.description && <p className="page-description">{project.description}</p>}</div><div className="heading-actions">
           <IconButton title={t("refresh")} onClick={changed} disabled={loading}><RefreshCw size={17} className={loading ? "spin" : ""} /></IconButton>
-          {["memories", "shared", "queue"].includes(view) && (localMemory ? local?.context?.repo : projectId) && <button className="secondary" onClick={() => void openHandoff()}><FileText size={16} />{t("handoff")}</button>}
+          {["memories", "shared", "queue"].includes(view) && (localMemory ? localProject?.repo : projectId) && <button className="secondary" onClick={() => void openHandoff()}><FileText size={16} />{t("handoff")}</button>}
           {isLocal && view === "memories" && <button className="primary" onClick={addNote}><Plus size={16} />{t("addNote")}</button>}
           {isLocal && view === "queue" && <AsyncAction className="primary" action={async () => {
             setProcessing(true); try { await api("/api/local/process", {}); changed(); } finally { setProcessing(false); }
@@ -779,8 +796,10 @@ function App() {
               <button className="secondary" disabled={loading || offset === 0} onClick={() => setOffset(n => Math.max(0, n - Number(pageSize)))}><ArrowLeft size={15} />{t("previous")}</button>
               <button className="secondary" disabled={loading || !more} onClick={() => setOffset(n => n + Number(pageSize))}>{t("next")}<ArrowRight size={15} /></button></div>
           </section>{localMemory && <aside className="context-panel"><div className="context-title"><ShieldCheck size={17} /><h2>{t("localStatus")}</h2></div>
-            <ContextItem label={t("repository")} value={local?.context?.repo || t("noRepoContext")} /><ContextItem label={t("branch")} value={local?.context?.branch || "-"} />
-              <ContextItem label={t("project")} value={local?.project?.name || t("unregisteredRepo")} /><div className="context-row"><span>{t("teamConnection")}</span><Status state={local?.account ? "connected" : "disconnected"} /></div>
+            <ContextItem label={t("localProject")} value={localProjectLabel(localProject)} />
+              {localProject && <ContextItem label={t("repository")} value={localProject.repo || t(localProject.kind === "directory" ? "directoryProject" : "unassignedProject")} />}
+              <ContextItem label={t("serviceRepository")} value={local?.context?.repo || t("noRepoContext")} /><ContextItem label={t("serviceBranch")} value={local?.context?.branch || "-"} />
+              <div className="context-row"><span>{t("teamConnection")}</span><Status state={local?.account ? "connected" : "disconnected"} /></div>
               <div className="context-row"><span>{t("model")}</span><Status state={local?.model_configured ? "configured" : "unconfigured"} /></div>
               {local?.observer_error && <div className="context-warning">{t(local.observer_error)}</div>}{local?.connection_error && <div className="context-warning">{t(local.connection_error)}</div>}
               <ContextItem label={t("lastProcessed")} value={formatDate(local?.last_processed_at, locale)} />

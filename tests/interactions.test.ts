@@ -34,6 +34,60 @@ test("local filters apply before pagination, honor private scope, and sort acros
   expect(first.memories.every((memory: any) => !("cwd" in memory) && !("approved" in memory))).toBe(true);
 });
 
+test("local projects work offline, isolate repositories and directories, and scope counts before pagination", async () => {
+  const { store, app } = local();
+  const add = (repo: string, cwd: string, n: number) => store.add({ ...content, title: `Scoped ${n}`, type: "decision" },
+    { repo, cwd, branch: "main", commit: "", agent: "manual", session_id: "", created_at: n });
+  const a = [add("github.com/test/alpha", "/workspace/alpha", 1), add("github.com/test/alpha", "/other/clone", 2),
+    add("github.com/test/alpha", "/workspace/alpha", 3)];
+  store.update(a[2].id, { state: "uploaded" });
+  const b = add("github.com/test/beta", "/workspace/beta", 4);
+  store.update(b.id, { state: "pending_classification" });
+  add("", "/workspace/notes", 5); add("", "/other/notes", 6); add("", "", 7);
+  const read = async (query = "") => (await (await app.request(`http://127.0.0.1/api/local/memories?private=1&${query}`)).json());
+  const all = await read();
+  expect(all.projects).toHaveLength(5); expect(all.total).toBe(6);
+  expect(JSON.stringify(all).includes("/workspace") || JSON.stringify(all).includes("/other")).toBe(false);
+  const alpha = all.projects.find((p: any) => p.repo === "github.com/test/alpha");
+  const beta = all.projects.find((p: any) => p.repo === "github.com/test/beta");
+  const first = await read(`local_project=${alpha.id}&limit=1&sort=oldest`);
+  expect(first.total).toBe(2); expect(first.more).toBe(true); expect(first.memories[0].id).toBe(a[0].id);
+  expect(first.stats.local_only).toBe(2); expect(first.stats.uploaded).toBe(1); expect(first.stats.pending_classification).toBe(0);
+  const second = await read(`local_project=${alpha.id}&limit=1&offset=1&sort=oldest`);
+  expect(second.memories[0].id).toBe(a[1].id); expect(second.more).toBe(false);
+  expect((await read(`local_project=${alpha.id}&type=bugfix`)).total).toBe(0);
+  expect((await read(`local_project=${alpha.id}&queue=1`)).total).toBe(0);
+  expect((await read(`local_project=${beta.id}&queue=1`)).total).toBe(1);
+  const directories = all.projects.filter((p: any) => p.kind === "directory");
+  expect(directories[0].id).not.toBe(directories[1].id);
+  expect((await read(`local_project=${directories[0].id}`)).total).toBe(1);
+  expect((await read(`local_project=${directories[1].id}`)).total).toBe(1);
+  const unassigned = all.projects.find((p: any) => p.kind === "unassigned");
+  expect((await read(`local_project=${unassigned.id}`)).memories[0].title).toBe("Scoped 7");
+  expect((await read()).projects).toEqual(all.projects);
+  expect((await app.request("http://127.0.0.1/api/local/memories?local_project=invalid")).status).toBe(400);
+  expect((await app.request(`http://127.0.0.1/api/local/memories?local_project=${"a".repeat(64)}`)).status).toBe(404);
+});
+
+test("notes and handoffs use the selected local project without changing team authorization", async () => {
+  const { store, app } = local();
+  const a = store.add({ ...content, title: "Alpha reference" }, { repo: "github.com/test/alpha", cwd: "/workspace/alpha",
+    branch: "feature", commit: "", agent: "manual", session_id: "" });
+  store.add({ ...content, title: "Beta reference" }, { repo: "github.com/test/beta", cwd: "/workspace/beta",
+    branch: "main", commit: "", agent: "manual", session_id: "" });
+  const scope = store.projects().find(p => p.repo === a.repo)!;
+  const origin = "http://127.0.0.1";
+  const added = await app.request(`${origin}/api/local/memories?local_project=${scope.id}`, { method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ ...content, title: "Scoped new note" }) });
+  expect(added.status).toBe(201);
+  const memory = store.get((await added.json()).id)!;
+  expect(memory.repo).toBe(a.repo); expect(memory.cwd === a.cwd).toBe(true); expect(memory.branch).toBe("feature");
+  expect(memory.agent).toBe("manual"); expect(memory.state).toBe("local_only");
+  const handoff = await (await app.request(`${origin}/api/local/handoff?local_project=${scope.id}`)).json();
+  expect(handoff.brief).toContain("Alpha reference"); expect(handoff.brief).not.toContain("Beta reference");
+  expect((await app.request(`${origin}/api/local/team/projects`)).status).toBe(401);
+});
+
 test("usage filters use stored requests and distinguish missing cache from zero", async () => {
   const { store, app } = local();
   store.recordUsage({ purpose: "observation", input_tokens: 100, cached_tokens: 0, uncached_tokens: 100, output_tokens: 10, recorded_at: Date.now() });

@@ -1,13 +1,18 @@
 import { Database } from "bun:sqlite";
 import { chmodSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { createHash } from "node:crypto";
 import { dataDir, ensureDataDir } from "./config.ts";
 import { decisionDetailSchema, defaultReview, memoryContentSchema, memoryReviewSchema, type LocalMemory, type MemoryActivity, type MemoryContent, type QueueState, type RecallContext } from "../shared/types.ts";
 import { rankReferences } from "../shared/recall.ts";
 import { AppError } from "../shared/errors.ts";
 import { privacyReason, redactCapture, redactValue, safeFile } from "../shared/privacy.ts";
 import type { ModelMessage, ModelUsage } from "./model.ts";
-import { memoryQuerySchema, type MemoryQuery } from "../shared/memory-query.ts";
+import type { MemoryQuery } from "../shared/memory-query.ts";
+import { localMemoryQuerySchema } from "./memory-query.ts";
+
+const projectScopeSql = "CASE WHEN repo<>'' THEN 'repo:'||repo WHEN cwd<>'' THEN 'cwd:'||cwd ELSE '' END";
+const projectId = (scope: string) => createHash("sha256").update(scope).digest("hex");
 
 const activityReasons = new Set([
   "private_content", "secret_detected", "env_content", "personal_information", "absolute_path", "raw_content", "redacted_content",
@@ -111,18 +116,39 @@ export class LocalStore {
       .all(q, `%${q.replace(/[\\%_]/g, "\\$&")}%`, state, state, repo, repo, queue ? 1 : 0, Math.min(limit, 200), offset) as Record<string, any>[];
     return rows.map(r => this.decode(r));
   }
-  search(input: Partial<MemoryQuery> & { queue?: boolean; privateOnly?: boolean }) {
-    const query = memoryQuerySchema.parse(input);
+  private projectGroups() {
+    return this.db.query(`SELECT ${projectScopeSql} AS scope,repo,
+      CASE WHEN repo='' THEN cwd ELSE '' END AS directory,count(*) AS total
+      FROM memories GROUP BY scope ORDER BY repo,directory`).all() as { scope: string; repo: string; directory: string; total: number }[];
+  }
+  projects() {
+    return this.projectGroups().map(row => ({ id: projectId(row.scope), repo: row.repo,
+      name: row.repo.split("/").at(-1) || basename(row.directory), kind: row.repo ? "repository" : row.directory ? "directory" : "unassigned",
+      total: row.total }));
+  }
+  private projectScope(id: string) {
+    const group = this.projectGroups().find(row => projectId(row.scope) === id);
+    if (!group) throw new AppError("not_found", 404);
+    return group.scope;
+  }
+  projectContext(id: string) {
+    return this.db.query(`SELECT repo,cwd,branch FROM memories WHERE ${projectScopeSql}=? ORDER BY created_at DESC,id LIMIT 1`)
+      .get(this.projectScope(id)) as { repo: string; cwd: string; branch: string };
+  }
+  search(input: Partial<MemoryQuery> & { queue?: boolean; privateOnly?: boolean; local_project?: string }) {
+    const query = localMemoryQuerySchema.parse(input);
     const condition = `(?='' OR m.content LIKE ? ESCAPE '\\') AND (?='' OR m.state=?)
       AND (?='' OR json_extract(m.content,'$.type')=?)
       AND (?='' OR COALESCE(json_extract(r.content,'$.validity'),'active')=?)
       AND (?=0 OR m.state IN ('pending_classification','approved','failed_retrying'))
       AND (?=0 OR m.state NOT IN ('uploaded','retracted'))
       AND (?=0 OR m.created_at>=?)
-      AND (?=0 OR COALESCE(json_extract(r.content,'$.validity'),'active')='needs_review')`;
+      AND (?=0 OR COALESCE(json_extract(r.content,'$.validity'),'active')='needs_review')
+      AND (?='' OR ${projectScopeSql}=?)`;
     const params = [query.q, `%${query.q.replace(/[\\%_]/g, "\\$&")}%`, query.state, query.state, query.type, query.type,
       query.validity, query.validity, input.queue ? 1 : 0, input.privateOnly ? 1 : 0,
-      query.tab === "recent" ? 1 : 0, Date.now() - 7 * 86400000, query.tab === "review" ? 1 : 0];
+      query.tab === "recent" ? 1 : 0, Date.now() - 7 * 86400000, query.tab === "review" ? 1 : 0,
+      query.local_project, query.local_project ? this.projectScope(query.local_project) : ""];
     const from = "FROM memories m LEFT JOIN memory_reviews r ON r.memory_id=m.id";
     const count = this.db.query(`SELECT count(*) AS total ${from} WHERE ${condition}`).get(...params) as { total: number };
     const order = query.sort === "updated" ? "COALESCE(json_extract(r.content,'$.reviewed_at'),m.created_at) DESC"
@@ -229,9 +255,10 @@ export class LocalStore {
       }
     })();
   }
-  stats(): Record<string, number> {
+  stats(localProject = ""): Record<string, number> {
     const out: Record<string, number> = Object.fromEntries(["pending_classification", "approved", "uploaded", "local_only", "retracted", "failed_retrying"].map(s => [s, 0]));
-    for (const row of this.db.query("SELECT state,count(*) AS n FROM memories GROUP BY state").all() as { state: QueueState; n: number }[]) out[row.state] = row.n;
+    for (const row of this.db.query(`SELECT state,count(*) AS n FROM memories WHERE (?='' OR ${projectScopeSql}=?) GROUP BY state`)
+      .all(localProject, localProject ? this.projectScope(localProject) : "") as { state: QueueState; n: number }[]) out[row.state] = row.n;
     return out;
   }
   capture(event: { id: string; session_id: string; agent: string; cwd: string; event: string; content: string }) {

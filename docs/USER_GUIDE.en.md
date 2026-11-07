@@ -126,6 +126,14 @@ client installation remains unverified. This is not a verified one-command insta
 
 ## 5. Daily Use
 
+Use **Local project** in the sidebar to filter private memories without signing in. After signing in,
+the upload queue uses the same local project selection.
+Memories with the same Git repository belong to one local project. Records without a repository are grouped
+by source directory; records without either source are **Unassigned**. The selection survives reloads and
+is saved separately from the team project. Lists, statistics and pagination follow the selected scope.
+New notes belong to the selected project; **All local projects** retains the service directory as the
+default destination for new notes. Select a repository project to open its project handoff.
+
 1. Browse Private memories locally and inspect classification and retry states in Upload queue.
 2. Select a project on the team website and search Project memories.
 3. Authors can retract their memories. Project administrators can delete project memories.

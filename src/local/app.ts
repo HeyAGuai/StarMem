@@ -14,7 +14,7 @@ import { recallLocal } from "./recall.ts";
 import { recallContextSchema } from "../shared/types.ts";
 import { checkMemoryFiles } from "./freshness.ts";
 import { mountAccount } from "./account.ts";
-import { memoryQuerySchema } from "../shared/memory-query.ts";
+import { localMemoryQuerySchema, localProjectQuerySchema } from "./memory-query.ts";
 
 export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
   const app = new Hono();
@@ -96,9 +96,10 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
       observer_error: store.meta("observer_error") || "", connection_error, last_processed_at: Number(store.meta("last_processed_at") || 0), processing });
   });
   app.get("/api/local/memories", c => {
-    const query = memoryQuerySchema.parse(c.req.query());
+    const query = localMemoryQuerySchema.parse(c.req.query());
     const result = store.search({ ...query, queue: c.req.query("queue") === "1", privateOnly: c.req.query("private") === "1" });
-    return c.json({ ...result, memories: result.memories.map(({ approved, cwd, ...memory }) => memory) });
+    return c.json({ ...result, projects: store.projects(), stats: store.stats(query.local_project),
+      memories: result.memories.map(({ approved, cwd, ...memory }) => memory) });
   });
   app.get("/api/local/usage", c => {
     const query = z.object({ days: z.coerce.number().int().min(1).max(90).default(30),
@@ -115,7 +116,8 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     return c.json(result);
   });
   app.get("/api/local/handoff", async c => {
-    const context = gitContext(cwd);
+    const { local_project } = localProjectQuerySchema.parse(c.req.query());
+    const context = local_project ? store.projectContext(local_project) : gitContext(cwd);
     if (!context.repo) throw new AppError("no_project_context");
     const { config } = services();
     const team = config.connected_at && teamKey(dir) ? services().team : undefined;
@@ -124,9 +126,10 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     }), "handoff", team));
   });
   app.post("/api/local/memories", async c => {
+    const { local_project } = localProjectQuerySchema.parse(c.req.query());
     const content = memoryContentSchema.parse(await c.req.json());
-    const context = gitContext(cwd);
-    const memory = store.add(content, { ...context, cwd, agent: "manual", session_id: crypto.randomUUID() });
+    const context = local_project ? { ...store.projectContext(local_project), commit: "" } : { ...gitContext(cwd), cwd };
+    const memory = store.add(content, { ...context, agent: "manual", session_id: crypto.randomUUID() });
     return c.json({ id: memory.id, state: memory.state }, 201);
   });
   app.put("/api/local/config", async c => {
