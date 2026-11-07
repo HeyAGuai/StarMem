@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { dataDir, ensureDataDir, readConfig, readSecrets, writeConfig, writeSecrets } from "./local/config.ts";
+import { dataDir, ensureDataDir, readConfig, readSecrets, teamKey, writeConfig, writeSecrets } from "./local/config.ts";
 import { LocalStore } from "./local/store.ts";
 import { createLocalApp } from "./local/app.ts";
 import { createTeamApp } from "./server/app.ts";
@@ -68,6 +68,7 @@ async function main() {
     const { configSchema } = await import("./local/config.ts");
     configSchema.parse({ ...config, team_url: body.team_url });
     const secrets = readSecrets(dir);
+    if (secrets.account) throw new AppError("invalid_input");
     await new TeamClient(body.team_url, body.device_key).call("/v1/team/status");
     writeConfig({ ...config, team_url: body.team_url, connected_at: Date.now() }, dir);
     writeSecrets({ device_key: body.device_key }, dir);
@@ -81,8 +82,7 @@ async function main() {
     if (hook.event === "SessionStart") {
       const context = gitContext(hook.cwd);
       const config = readConfig(dir);
-      const secrets = readSecrets(dir);
-      const team = config.connected_at && secrets.device_key ? new TeamClient(config.team_url, secrets.device_key) : undefined;
+      const team = config.connected_at && teamKey(dir) ? new TeamClient(config.team_url, () => teamKey(dir, config.team_url)) : undefined;
       const result = await recallLocal(store, context.repo, {
         q: "", branch: context.branch, files: (changedFiles(context.root) || []).filter(safeFile).slice(0, 20),
       }, "brief", context.repo ? team : undefined);

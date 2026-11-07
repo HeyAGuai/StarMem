@@ -42,20 +42,42 @@ export function writeConfig(config: LocalConfig, dir = dataDir()) {
   chmodSync(join(dir, "settings.json"), 0o600);
 }
 
-export function readSecrets(dir = dataDir()): { device_key?: string; model_key?: string } {
+export interface LocalAccount {
+  token: string;
+  url: string;
+  cookie: string;
+  expires: number;
+  device_id: string;
+  user: { id: string; name: string; email: string; role: "admin" | "member"; locale: "zh-CN" | "en-US" };
+}
+
+export interface LocalSecrets {
+  device_key?: string;
+  model_key?: string;
+  account?: LocalAccount | null;
+}
+
+export function readSecrets(dir = dataDir()): LocalSecrets {
   const file = join(dir, "credentials.json");
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
 }
 
-export function writeSecrets(values: { device_key?: string; model_key?: string }, dir = dataDir()) {
+export function writeSecrets(values: LocalSecrets, dir = dataDir()) {
   ensureDataDir(dir);
   const file = join(dir, "credentials.json");
   const previous = readSecrets(dir);
   const credentials = {
     ...(previous.device_key !== undefined ? { device_key: previous.device_key } : {}),
     ...(previous.model_key !== undefined ? { model_key: previous.model_key } : {}),
+    ...(previous.account !== undefined ? { account: previous.account } : {}),
     ...values,
   };
   writeFileSync(file, JSON.stringify(credentials), { mode: 0o600 });
   chmodSync(file, 0o600);
+}
+
+export function teamKey(dir = dataDir(), url = readConfig(dir).team_url) {
+  const secrets = readSecrets(dir);
+  if (secrets.account && (secrets.account.expires <= Date.now() || secrets.account.url !== url.replace(/\/$/, ""))) return "";
+  return secrets.device_key || "";
 }

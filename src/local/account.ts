@@ -1,12 +1,12 @@
 import type { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
+import { hostname } from "node:os";
 import { AppError } from "../shared/errors.ts";
-import { configSchema, readConfig, writeConfig, writeSecrets } from "./config.ts";
+import { configSchema, readConfig, readSecrets, writeConfig, writeSecrets, type LocalAccount } from "./config.ts";
 
 // Upstream cookies stay in the local service. The browser only receives an opaque local session.
 export function mountAccount(app: Hono, dir: string, request: typeof fetch = fetch) {
-  const sessions = new Map<string, { url: string; cookie: string; expires: number }>();
   const cookieName = "sm_local_account";
   const options = { httpOnly: true, sameSite: "Strict" as const, path: "/api/local/team", maxAge: 7 * 86400 };
   const upstream = async (url: string, path: string, cookie = "", body?: unknown, method = "GET") => {
@@ -25,13 +25,21 @@ export function mountAccount(app: Hono, dir: string, request: typeof fetch = fet
   };
   const session = (c: any) => {
     const token = getCookie(c, cookieName) || "";
-    const value = sessions.get(token);
-    if (!value || value.expires <= Date.now() || value.url !== readConfig(dir).team_url.replace(/\/$/, "")) {
-      sessions.delete(token);
+    const value = readSecrets(dir).account;
+    if (!token || !value || token !== value.token || value.expires <= Date.now() || value.url !== readConfig(dir).team_url.replace(/\/$/, "")) {
       deleteCookie(c, cookieName, { path: options.path });
       throw new AppError("unauthorized", 401);
     }
     return value;
+  };
+  const disconnect = (account?: LocalAccount) => {
+    if (account && readSecrets(dir).account?.token !== account.token) return;
+    writeSecrets({ account: null, device_key: "" }, dir);
+    writeConfig({ ...readConfig(dir), connected_at: null }, dir);
+  };
+  const revoke = async (account: LocalAccount) => {
+    await upstream(account.url, `/api/devices/${account.device_id}/revoke`, account.cookie, {}, "POST").catch(() => {});
+    await upstream(account.url, "/api/auth/logout", account.cookie, {}, "POST").catch(() => {});
   };
   app.post("/api/local/team/auth/login", async c => {
     const body = z.object({
@@ -41,31 +49,57 @@ export function mountAccount(app: Hono, dir: string, request: typeof fetch = fet
     const { response } = await upstream(url, "/api/auth/login", "", { email: body.email, password: body.password }, "POST");
     const cookie = response.headers.getSetCookie().find(value => value.startsWith("sm_session="))?.split(";")[0];
     if (!cookie) throw new AppError("team_unavailable", 503);
-    const { value } = await upstream(url, "/api/me", cookie);
     const config = readConfig(dir);
-    if (config.team_url.replace(/\/$/, "") !== url) {
-      writeSecrets({ device_key: "" }, dir);
-      writeConfig({ ...config, team_url: url, connected_at: null }, dir);
+    const previous = readSecrets(dir);
+    try {
+      const { value } = await upstream(url, "/api/me", cookie);
+      let device: { id: string; key: string } | undefined;
+      if (previous.device_key && config.team_url.replace(/\/$/, "") === url) {
+        try {
+          const response = await request(`${url}/v1/team/status`, {
+            headers: { Authorization: `Bearer ${previous.device_key}` }, signal: AbortSignal.timeout(15000),
+          });
+          if (response.ok) {
+            const status = await response.json() as any;
+            if (status.user.id === value.user.id) device = { id: status.device_id, key: previous.device_key };
+          }
+        } catch { /* A fresh account login can replace an expired device authorization. */ }
+      }
+      const reused = !!device;
+      device ||= (await upstream(url, "/api/devices", cookie, { name: `StarMem · ${hostname()}`.slice(0, 100) }, "POST")).value;
+      const token = crypto.randomUUID();
+      writeSecrets({ device_key: device!.key, account: {
+        token, url, cookie, expires: Date.now() + 7 * 86400000, device_id: device!.id, user: value.user,
+      } }, dir);
+      writeConfig({ ...config, team_url: url, connected_at: reused && config.connected_at ? config.connected_at : Date.now() }, dir);
+      if (previous.account) {
+        if (!reused) await revoke(previous.account);
+        else await upstream(previous.account.url, "/api/auth/logout", previous.account.cookie, {}, "POST").catch(() => {});
+      }
+      setCookie(c, cookieName, token, options);
+      return c.json({ user: value.user, team_url: url });
+    } catch (error) {
+      await upstream(url, "/api/auth/logout", cookie, {}, "POST").catch(() => {});
+      throw error;
     }
-    for (const [key, item] of sessions) if (item.expires <= Date.now()) sessions.delete(key);
-    const old = getCookie(c, cookieName);
-    if (old) sessions.delete(old);
-    const token = crypto.randomUUID();
-    sessions.set(token, { url, cookie, expires: Date.now() + 7 * 86400000 });
-    setCookie(c, cookieName, token, options);
-    return c.json({ user: value.user, team_url: url });
   });
   app.get("/api/local/team/me", async c => {
     const account = session(c);
-    const { value } = await upstream(account.url, "/api/me", account.cookie);
-    return c.json({ ...value, team_url: account.url });
+    try {
+      const { value } = await upstream(account.url, "/api/me", account.cookie);
+      return c.json({ ...value, team_url: account.url });
+    } catch (error) {
+      if (error instanceof AppError && error.status === 401) disconnect(account);
+      throw error;
+    }
   });
   app.post("/api/local/team/auth/logout", async c => {
     const token = getCookie(c, cookieName) || "";
-    const account = sessions.get(token);
-    sessions.delete(token);
+    const account = readSecrets(dir).account;
+    if (account && account.token !== token) throw new AppError("unauthorized", 401);
+    disconnect();
     deleteCookie(c, cookieName, { path: options.path });
-    if (account) await upstream(account.url, "/api/auth/logout", account.cookie, {}, "POST").catch(() => {});
+    if (account) await revoke(account);
     return c.json({ ok: true });
   });
   app.all("/api/local/team/*", async c => {
@@ -77,8 +111,13 @@ export function mountAccount(app: Hono, dir: string, request: typeof fetch = fet
       : c.req.method === "POST" && new RegExp(`^/memories/${uuid}/retract$`).test(path);
     if (!allowed) throw new AppError("not_found", 404);
     const account = session(c);
-    const { value } = await upstream(account.url, `/api${path}${new URL(c.req.url).search}`, account.cookie,
-      c.req.method === "GET" ? undefined : await c.req.json(), c.req.method);
-    return c.json(value);
+    try {
+      const { value } = await upstream(account.url, `/api${path}${new URL(c.req.url).search}`, account.cookie,
+        c.req.method === "GET" ? undefined : await c.req.json(), c.req.method);
+      return c.json(value);
+    } catch (error) {
+      if (error instanceof AppError && error.status === 401) disconnect(account);
+      throw error;
+    }
   });
 }

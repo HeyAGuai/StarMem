@@ -11,6 +11,12 @@ const password = `A1!${randomBytes(24).toString("base64url")}`;
 // These workflows share the temporary team initialized by the first test.
 test.describe.configure({ mode: "serial" });
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("starmem.locale")) localStorage.setItem("starmem.locale", "zh-CN");
+  });
+});
+
 test("team workflows, permissions, locale persistence and responsive layouts", async ({ page, request }) => {
   await mkdir(output, { recursive: true });
   const errors: string[] = [];
@@ -89,8 +95,8 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await expect(page.getByRole("heading", { name: "项目", exact: true })).toBeVisible();
   await page.goForward();
   await expect(page.getByText("github.com/starmem-fixture/app", { exact: true })).toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "设备密钥", exact: true }).click();
-  await page.getByRole("button", { name: "签发设备密钥", exact: true }).click();
+  await page.getByRole("navigation").getByRole("button", { name: "设备与集成", exact: true }).click();
+  await page.getByRole("button", { name: "签发集成密钥", exact: true }).click();
   await page.getByRole("dialog").getByLabel("设备名称").fill("浏览器验收设备");
   await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
   await expect(page.getByRole("heading", { name: "设备密钥已签发" })).toBeVisible();
@@ -207,6 +213,10 @@ test("local dashboard, private note, queue, settings and locale persistence", as
   await expect(page.getByRole("heading", { name: "上传队列", exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
   await expect(page.getByLabel("团队服务地址")).toBeVisible();
+  await expect(page.locator("input[name=device_key]")).toHaveCount(0);
+  const connected = await (await page.request.get(`${localUrl}/api/local/state`)).json();
+  expect(connected.sync_connected).toBe(true);
+  expect(connected.account.email === "test-admin@example.test").toBe(true);
   await expect(page.getByLabel("模型来源")).toHaveValue("auto");
   await expect(page.getByText("网络代理")).toHaveCount(0);
   await page.getByRole("tab", { name: "用量与缓存", exact: true }).click();
@@ -690,4 +700,48 @@ test("dialog exits retain the visual frame, block input, protect drafts and resp
   await page.getByRole("button", { name: "新增记忆", exact: true }).click();
   await dialog.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(page.locator("dialog")).toHaveCount(0);
+});
+
+test("a project-assigned member signs into both clients without handling a device key", async ({ page }) => {
+  const headers = { Origin: teamUrl };
+  expect((await page.request.post(`${teamUrl}/api/auth/login`, { headers, data: { email: "test-admin@example.test", password } })).status()).toBe(200);
+  const account = await (await page.request.post(`${teamUrl}/api/users`, { headers,
+    data: { name: "账号登录验收成员", email: "account-client@example.test", password, role: "member" } })).json();
+  const project = await (await page.request.post(`${teamUrl}/api/projects`, { headers, data: { name: "按账号分配的项目" } })).json();
+  expect((await page.request.post(`${teamUrl}/api/projects/${project.id}/members`, { headers, data: { user_id: account.id } })).status()).toBe(200);
+  expect((await page.request.post(`${teamUrl}/api/projects/${project.id}/repos`, { headers, data: { repo: "github.com/account-client/app" } })).status()).toBe(201);
+  await page.request.post(`${teamUrl}/api/auth/logout`, { headers, data: {} });
+  await page.goto(teamUrl);
+  await page.getByLabel("邮箱", { exact: true }).fill("account-client@example.test");
+  await page.getByLabel("密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page.locator(".workspace-label")).toHaveText("用户工作空间");
+  await expect(page.getByRole("combobox", { name: "项目", exact: true })).toContainText("按账号分配的项目");
+  await expect(page.getByRole("navigation").getByRole("button", { name: "设备与集成", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("navigation").getByRole("button", { name: "成员", exact: true })).toHaveCount(0);
+  const assigned = await (await page.request.get(`${teamUrl}/api/projects`)).json();
+  expect(assigned.projects.map((p: any) => p.id)).toEqual([project.id]);
+
+  await page.goto(localUrl);
+  await page.getByRole("button", { name: "登录团队", exact: true }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("团队服务地址", { exact: true }).fill(teamUrl);
+  await dialog.getByLabel("邮箱", { exact: true }).fill("account-client@example.test");
+  await dialog.getByLabel("密码", { exact: true }).fill(password);
+  await dialog.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "共享记忆", exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "项目", exact: true })).toContainText("按账号分配的项目");
+  await page.reload();
+  await expect(page.getByRole("combobox", { name: "项目", exact: true })).toContainText("按账号分配的项目");
+  const state = await (await page.request.get(`${localUrl}/api/local/state`)).json();
+  expect(state.sync_connected).toBe(true);
+  expect(state.account.id === account.id).toBe(true);
+  await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
+  await expect(page.getByText("account-client@example.test", { exact: false }).first()).toBeVisible();
+  await expect(page.locator("input[name=device_key]")).toHaveCount(0);
+  await page.getByRole("button", { name: "退出登录", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "本机私有", exact: true })).toBeVisible();
+  const disconnected = await (await page.request.get(`${localUrl}/api/local/state`)).json();
+  expect(disconnected.sync_connected).toBe(false);
+  expect(disconnected.account).toBeNull();
 });

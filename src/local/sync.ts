@@ -12,13 +12,13 @@ export function retryDelay(attempt: number) {
 export class TeamClient {
   private cache = new Map<string, { value: ProjectPolicy | null; expires: number }>();
   private lastReconciledAt = 0;
-  constructor(public url: string, private key: string, private request: typeof fetch = fetch) {}
+  constructor(public url: string, private key: string | (() => string), private request: typeof fetch = fetch) {}
   async call(path: string, body?: unknown, method?: string): Promise<any> {
     let response: Response;
     try {
       response = await this.request(`${this.url.replace(/\/$/, "")}${path}`, {
         method: method || (body === undefined ? "GET" : "POST"),
-        headers: { Authorization: `Bearer ${this.key}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${typeof this.key === "function" ? this.key() : this.key}`, "Content-Type": "application/json" },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(15000),
       });
     } catch { throw new AppError("team_unavailable"); }
@@ -114,6 +114,7 @@ export class SyncEngine {
       }
       if (this.store.get(memory.id)?.state === "retracted") return;
       phase = "upload";
+      if (this.config().connected_at !== config.connected_at) throw new AppError("team_not_configured");
       const { results } = await this.team.call("/v1/team/memories/batch", { memories: [payload] });
       const result = results[0];
       if (this.store.get(memory.id)?.state === "retracted") {

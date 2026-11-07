@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { LocalStore } from "./store.ts";
-import { readConfig, readSecrets } from "./config.ts";
+import { readConfig, teamKey } from "./config.ts";
 import { gitContext } from "../shared/repo.ts";
 import { TeamClient } from "./sync.ts";
 import { recallLocal } from "./recall.ts";
@@ -21,8 +21,7 @@ export async function startLocalMcp(dir: string, cwd: string) {
       const context = gitContext(queryCwd || cwd);
       if (!context.repo) return { content: [{ type: "text", text: JSON.stringify({ memories: [], reason: "no_project_context" }) }] };
       const config = readConfig(dir);
-      const secrets = readSecrets(dir);
-      const team = config.connected_at && secrets.device_key ? new TeamClient(config.team_url, secrets.device_key) : undefined;
+      const team = config.connected_at && teamKey(dir) ? new TeamClient(config.team_url, () => teamKey(dir, config.team_url)) : undefined;
       const result = await recallLocal(store, context.repo, { ...query, files: query.files.filter(safeFile), branch: query.branch || context.branch }, action, team);
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
     });

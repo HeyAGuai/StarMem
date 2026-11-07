@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { configSchema, readConfig, readSecrets, writeConfig, writeSecrets } from "./config.ts";
+import { configSchema, readConfig, readSecrets, teamKey, writeConfig, writeSecrets } from "./config.ts";
 import { LocalStore } from "./store.ts";
 import { modelCaller, modelConfigured } from "./model.ts";
 import { SyncEngine, TeamClient } from "./sync.ts";
@@ -25,7 +25,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     const secrets = readSecrets(dir);
     const signature = createHash("sha256").update(JSON.stringify([config, secrets, process.env.STARMEM_MODEL_KEY || ""])).digest("hex");
     if (runtime?.signature === signature) return runtime;
-    const team = new TeamClient(config.team_url, secrets.device_key || "");
+    const team = new TeamClient(config.team_url, () => teamKey(dir, config.team_url));
     const model = modelCaller(config, secrets.model_key || process.env.STARMEM_MODEL_KEY || "", fetch,
       usage => store.recordUsage(usage));
     const modelScope = createHash("sha256").update(JSON.stringify([config.model, secrets.model_key || process.env.STARMEM_MODEL_KEY || ""])).digest("hex");
@@ -38,7 +38,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     try {
       const { modelScope, config, team, model, engine } = services();
       const pendingLocale = store.meta("locale_sync_pending");
-      if (config.connected_at && pendingLocale) {
+      if (config.connected_at && teamKey(dir) && pendingLocale) {
         try {
           await team.call("/v1/team/preferences", { locale: pendingLocale }, "PATCH");
           if (store.meta("locale_sync_pending") === pendingLocale) store.setMeta("locale_sync_pending", "");
@@ -58,7 +58,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
           }
         }
       }
-      if (config.connected_at) await engine.tick();
+      if (config.connected_at && teamKey(dir)) await engine.tick();
       store.setMeta("last_processed_at", String(Date.now()));
     } finally { processing = false; }
   }
@@ -82,12 +82,14 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     const context = gitContext(cwd);
     let project = null;
     let connection_error = "";
-    if (config.connected_at && context.repo) {
+    if (config.connected_at && teamKey(dir) && context.repo) {
       try { project = await team.resolve(context.repo); }
       catch (e) { connection_error = e instanceof AppError ? e.code : "team_unavailable"; }
     }
     const secrets = readSecrets(dir);
-    return c.json({ config, project, context: { repo: context.repo, branch: context.branch, commit: context.commit },
+    const account = secrets.account && teamKey(dir) ? secrets.account.user : null;
+    return c.json({ config, project, account, sync_connected: !!teamKey(dir) && !!config.connected_at,
+      context: { repo: context.repo, branch: context.branch, commit: context.commit },
       stats: store.stats(), device_configured: !!secrets.device_key, model_configured: modelConfigured(config, secrets.model_key || process.env.STARMEM_MODEL_KEY || ""),
       model_usage: { observation: JSON.parse(store.meta("model_usage_observation") || "null"), classification: JSON.parse(store.meta("model_usage_classification") || "null") },
       model_usage_daily: store.usage(), model_source: config.model.source,
@@ -116,8 +118,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     const context = gitContext(cwd);
     if (!context.repo) throw new AppError("no_project_context");
     const { config } = services();
-    const secrets = readSecrets(dir);
-    const team = config.connected_at && secrets.device_key ? services().team : undefined;
+    const team = config.connected_at && teamKey(dir) ? services().team : undefined;
     return c.json(await recallLocal(store, context.repo, recallContextSchema.parse({
       q: (c.req.query("q") || "").slice(0, 200), branch: context.branch,
     }), "handoff", team));
@@ -134,12 +135,14 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     const previous = readConfig(dir);
     const config = { ...body.config, connected_at: previous.connected_at };
     if (body.device_key) {
+      if (readSecrets(dir).account) throw new AppError("invalid_input");
       const team = new TeamClient(config.team_url, body.device_key);
       await team.call("/v1/team/status");
       config.connected_at = Date.now();
     } else if (config.team_url !== previous.team_url) {
       config.connected_at = null;
-      writeSecrets({ device_key: "" }, dir);
+      if (readSecrets(dir).account) throw new AppError("invalid_input");
+      writeSecrets({ device_key: "", account: null }, dir);
     }
     writeConfig(config, dir);
     writeSecrets({

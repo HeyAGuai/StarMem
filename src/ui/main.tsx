@@ -241,7 +241,7 @@ function MemoryRows({ memories, open }: { memories: Memory[]; open: (m: Memory) 
   })}</div>;
 }
 
-function LocalSettings({ state, changed, dirty }: { state: any; changed: () => void; dirty: (value: boolean) => void }) {
+function LocalSettings({ state, changed, dirty, login }: { state: any; changed: () => void; dirty: (value: boolean) => void; login: () => void }) {
   const { t, locale } = useI18n();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -261,17 +261,17 @@ function LocalSettings({ state, changed, dirty }: { state: any; changed: () => v
         source: d.model_source, base_url: d.base_url || config.model.base_url, model: d.model || config.model.model,
         api: d.api || config.model.api, reasoning: d.reasoning || config.model.reasoning,
       } },
-        ...(d.device_key ? { device_key: d.device_key } : {}), ...(d.model_key ? { model_key: d.model_key } : {}),
+        ...(d.model_key ? { model_key: d.model_key } : {}),
       }, "PUT");
-      const deviceInput = form.elements.namedItem("device_key") as HTMLInputElement | null;
       const modelInput = form.elements.namedItem("model_key") as HTMLInputElement | null;
-      if (deviceInput) deviceInput.value = "";
       if (modelInput) modelInput.value = "";
       dirty(false); changed(); setSaved(true);
     } catch (e) { setError(code(e)); } finally { setBusy(false); }
-  }}><fieldset disabled={busy}><section className="settings-section"><h2><Users size={18} />{t("teamConnection")}</h2><Status state={state.device_configured ? "connected" : "disconnected"} />
-    <label>{t("teamUrl")}<input name="team_url" type="url" required defaultValue={config.team_url} /></label>
-    <label>{t("deviceKey")}<PasswordInput name="device_key" aria-label={t("deviceKey")} autoComplete="off" placeholder={t("keepKey")} /></label></section>
+  }}><fieldset disabled={busy}><section className="settings-section"><h2><Users size={18} />{t("teamConnection")}</h2><Status state={state.account ? "connected" : "disconnected"} />
+    <label>{t("teamUrl")}<input name="team_url" type="url" required readOnly={!!state.account} defaultValue={config.team_url} /></label>
+    {state.account ? <p>{state.account.name} · {state.account.email}</p>
+      : <button type="button" className="secondary" onClick={login}><LogIn size={16} />{t("loginTeam")}</button>}
+    <p className="field-hint">{t("accountConnectionHint")}</p></section>
     <section className="settings-section"><h2><Laptop size={18} />{t("model")}</h2><Status state={state.model_configured ? "configured" : "unconfigured"} />
       <label>{t("modelSource")}<select name="model_source" value={modelSource} onChange={e => setModelSource(e.target.value as "auto" | "api")}><option value="auto">{t("autoModel")}</option><option value="api">{t("apiModel")}</option></select></label>
       <p className="field-hint">{t("modelSourceHint")}</p>
@@ -593,14 +593,15 @@ function App() {
   const language = <label className="language"><Globe2 size={15} /><select aria-label={t("language")} value={locale} onChange={e => void switchLocale(e.target.value as Locale)}>
     <option value="zh-CN">简体中文</option><option value="en-US">English</option></select></label>;
   const title = isLocal ? view === "memories" ? t("privateMemories") : view === "shared" ? t("sharedMemories") : t(view === "work" ? "workItems" : view) : t(view === "work" ? "workItems" : view);
+  const workspaceLabel = t(isLocal ? "localWorkspace" : user?.role === "admin" ? "teamWorkspace" : "userWorkspace");
   const nav = isLocal ? [
     { key: "memories", icon: FileText, label: "privateMemories" }, { key: "shared", icon: Users, label: "sharedMemories" },
     ...(user ? [{ key: "queue", icon: Upload, label: "queue" }] : []), { key: "settings", icon: Settings2, label: "settings" },
   ] : [
     { key: "memories", icon: FileText, label: "memories" }, { key: "projects", icon: FolderGit2, label: "projects" },
-    { key: "repositories", icon: GitBranch, label: "repositories" }, { key: "members", icon: Users, label: "members" },
+    ...(user?.role === "admin" || projectAdmin ? [{ key: "repositories", icon: GitBranch, label: "repositories" }, { key: "members", icon: Users, label: "members" }] : []),
     { key: "conflicts", icon: ShieldCheck, label: "conflicts" }, { key: "work", icon: Check, label: "workItems" },
-    { key: "integrations", icon: Globe2, label: "integrations" }, { key: "devices", icon: KeyRound, label: "devices" },
+    { key: "integrations", icon: Globe2, label: "integrations" }, ...(user?.role === "admin" ? [{ key: "devices", icon: KeyRound, label: "devices" }] : []),
     ...(projectAdmin ? [{ key: "audit", icon: ShieldCheck, label: "audit" }, { key: "settings", icon: Settings2, label: "settings" }] : []),
   ];
   const stats = local?.stats || {};
@@ -630,7 +631,7 @@ function App() {
     : !info ? <div className="initial"><Brand />{error ? <><p role="alert">{t(error)}</p><button className="secondary" onClick={changed}>{t("retry")}</button></> : <LoaderCircle className="spin" />}</div>
     : !isLocal && !user ? <><div className="login-language">{language}</div><Login setup={!!info.setup_required} tokenRequired={info.setup_token_required !== false} onLogin={() => { setAuthResolved(false); changed(); }} /></>
     : <div className="app-shell">
-      <aside className={`sidebar ${mobileNav ? "mobile-open" : ""}`}><Brand /><div className="workspace-label">{t(isLocal ? "localWorkspace" : "teamWorkspace")}</div>
+      <aside className={`sidebar ${mobileNav ? "mobile-open" : ""}`}><Brand /><div className="workspace-label">{workspaceLabel}</div>
         {(!isLocal || sharedView) && <div className="project-picker"><FolderGit2 size={15} /><SelectControl label={t("project")} value={projectId}
           options={projects.length ? projects.map(p => ({ value: p.id, label: p.name })) : [{ value: "", label: t("noProject") }]} onChange={selectProject} searchable /></div>}
         <nav aria-label={t("overview")}>{nav.map(({ key, icon: Icon, label }) => <div className="nav-item" key={key}>
@@ -647,7 +648,7 @@ function App() {
       </aside>
       {mobileNav && <button className="nav-scrim" aria-label={t("close")} onClick={() => setMobileNav(false)} />}
       <div className="app-main"><header className="topbar"><div className="topbar-left"><span className="mobile-menu"><IconButton title={t("overview")} onClick={() => setMobileNav(!mobileNav)}><Menu size={20} /></IconButton></span>
-        <span>{t(isLocal ? "localWorkspace" : "teamWorkspace")}</span><span className="breadcrumb-slash">/</span><strong>{isLocal ? local?.context?.repo?.split("/").slice(-1)[0] || t("privateMemories") : project?.name || t("projects")}</strong></div>
+        <span>{workspaceLabel}</span><span className="breadcrumb-slash">/</span><strong>{isLocal ? local?.context?.repo?.split("/").slice(-1)[0] || t("privateMemories") : project?.name || t("projects")}</strong></div>
         <div className="topbar-actions"><IconButton title={t(theme === "dark" ? "lightTheme" : "darkTheme")} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</IconButton><a className="topbar-help" href="#guide" title={t("guide")}><BookOpen size={16} /><span>{t("guide")}</span></a>{language}</div></header>
         <main className="content panel-enter" key={`${view}-${projectId}`}><div className="page-heading"><div><h1>{title}</h1>{(!isLocal || sharedView) && project?.description && <p className="page-description">{project.description}</p>}</div><div className="heading-actions">
           <IconButton title={t("refresh")} onClick={changed} disabled={loading}><RefreshCw size={17} className={loading ? "spin" : ""} /></IconButton>
@@ -666,16 +667,16 @@ function App() {
           <button className="secondary" onClick={() => activeRequest.current?.abort()}>{t("cancelWaiting")}</button></div>}
         {notice && <div role="status" className="toast"><Check size={16} />{t(notice)}<IconButton title={t("close")} onClick={() => setNotice("")}><X size={15} /></IconButton></div>}
         {sharedView && !user && <Empty title={t("loginTeam")} detail={t("localLoginHint")}><button className="primary" onClick={() => { setLoginTarget("shared"); setAccountLogin(true); }}>{t("signIn")}</button></Empty>}
-        {(isLocal ? !!local : !loading) && view === "memories" && !search && (isLocal ? !local?.model_configured || !local?.device_configured : !project || project.repo_count === 0) &&
+        {(isLocal ? !!local : !loading) && view === "memories" && !search && (isLocal ? !local?.model_configured || !local?.account : !project || project.repo_count === 0) &&
           <section className="onboarding" aria-label={t("getStarted")}><div className="onboarding-heading"><div><span className="eyebrow">{t("getStarted")}</span><h2>{t(isLocal ? "connectWorkspace" : "prepareProject")}</h2></div><a href="#guide">{t("readGuide")}<ArrowUpRight size={14} /></a></div>
             <div className="onboarding-steps">{(isLocal ? [
-              { title: "teamConnection", done: !!local?.device_configured, action: () => navigate("settings"), icon: Users },
+              { title: "teamConnection", done: !!local?.account, action: () => guard(() => { setLoginTarget("shared"); setAccountLogin(true); }), icon: Users },
               { title: "model", done: !!local?.model_configured, action: () => navigate("settings"), icon: Laptop },
               { title: "agentSetup", done: false, action: () => navigate("guide"), icon: BookOpen },
             ] : [
               { title: "newProject", done: !!project, action: user?.role === "admin" ? createProject : undefined, icon: FolderGit2 },
               { title: "addRepo", done: !!project?.repo_count, action: projectAdmin ? () => navigate("repositories") : undefined, icon: GitBranch },
-              { title: "newDevice", done: false, action: () => navigate("devices"), icon: KeyRound },
+              { title: "addMember", done: (project?.member_count || 0) > 1, action: projectAdmin ? () => navigate("members") : undefined, icon: Users },
             ]).map(({ title, done, action, icon: Icon }, i) => <button key={title} disabled={done || !action} onClick={action}><span className={`onboarding-number ${done ? "done" : ""}`}>{done ? <Check size={16} /> : i + 1}</span><Icon size={17} /><strong>{t(title)}</strong>{!done && <ArrowRight size={16} />}</button>)}</div></section>}
         {["memories", "shared", "queue"].includes(view) && (!sharedView || !!user) && <>
           <div className="stats-band">{(localMemory ? [
@@ -703,7 +704,7 @@ function App() {
               <button className="secondary" disabled={loading || !more} onClick={() => setOffset(n => n + Number(pageSize))}>{t("next")}<ArrowRight size={15} /></button></div>
           </section>{localMemory && <aside className="context-panel"><div className="context-title"><ShieldCheck size={17} /><h2>{t("localStatus")}</h2></div>
             <ContextItem label={t("repository")} value={local?.context?.repo || t("noRepoContext")} /><ContextItem label={t("branch")} value={local?.context?.branch || "-"} />
-              <ContextItem label={t("project")} value={local?.project?.name || t("unregisteredRepo")} /><div className="context-row"><span>{t("teamConnection")}</span><Status state={local?.device_configured ? "connected" : "disconnected"} /></div>
+              <ContextItem label={t("project")} value={local?.project?.name || t("unregisteredRepo")} /><div className="context-row"><span>{t("teamConnection")}</span><Status state={local?.account ? "connected" : "disconnected"} /></div>
               <div className="context-row"><span>{t("model")}</span><Status state={local?.model_configured ? "configured" : "unconfigured"} /></div>
               {local?.observer_error && <div className="context-warning">{t(local.observer_error)}</div>}{local?.connection_error && <div className="context-warning">{t(local.connection_error)}</div>}
               <ContextItem label={t("lastProcessed")} value={formatDate(local?.last_processed_at, locale)} />
@@ -736,7 +737,8 @@ function App() {
         {!isLocal && !loading && !error && view === "conflicts" && (records.length ? <div className="table-scroll"><table><thead><tr><th>{t("status")}</th><th>{t("memory")}</th><th>{t("conflictReason")}</th><th>{t("time")}</th><th /></tr></thead><tbody>{displayedRecords.map(r => <tr key={r.id}><td><Status state={r.status} /></td><td><button className="text-button" onClick={() => setConflictDetail(r)}>{r.memory_a.title}</button><br /><button className="text-button" onClick={() => setSelected(r.memory_b)}>{r.memory_b.title}</button></td><td>{r.reason}</td><td>{formatDate(r.created_at, locale)}</td><td><button className="secondary" onClick={() => setConflictDetail(r)}>{t("compare")}</button></td></tr>)}</tbody></table></div> : <Empty title={t("noConflicts")} detail={t("noConflictsDetail")} />)}
         {!isLocal && !loading && !error && view === "work" && (records.length ? <div className="table-scroll"><table><thead><tr><th>{t("kind")}</th><th>{t("title")}</th><th>{t("status")}</th><th>{t("priority")}</th><th>{t("owner")}</th><th>{t("dueDate")}</th><th /></tr></thead><tbody>{displayedRecords.map(r => <tr key={r.id}><td>{t(r.kind)}</td><td><button className="text-button" onClick={() => setWorkDetail(r)}>{r.title}</button><small>{r.description}</small></td><td>{t(r.status)}</td><td>{t(r.priority)}</td><td>{r.owner || "-"}</td><td>{r.due_date || "-"}</td><td>{projectAdmin && <IconButton title={t("remove")} onClick={() => setConfirmation({ title: t("confirmRemove"), body: `${r.title} · ${t("removeWorkImpact")}`, action: () => mutate(`/api/work-items/${r.id}`, undefined, "DELETE") })}><Trash2 size={16} /></IconButton>}</td></tr>)}</tbody></table></div> : <Empty title={t("noWorkItems")} detail={t("noWorkItemsDetail")} />)}
         {!isLocal && !loading && !error && view === "integrations" && (records.length ? <div className="table-scroll"><table><thead><tr><th>{t("repository")}</th><th>{t("provider")}</th><th>{t("status")}</th><th>{t("link")}</th></tr></thead><tbody>{displayedRecords.map(r => <tr key={r.repo}><td><code>{r.repo}</code></td><td>{r.provider}</td><td><Status state={r.configured ? "configured" : "available"} /></td><td><button className="secondary" onClick={() => setCommitRepo(r)}>{t("lookupCommit")}</button>{r.url && <a href={r.url} target="_blank" rel="noreferrer" aria-label={t("sources")}><ArrowUpRight size={15} /></a>}</td></tr>)}</tbody></table></div> : <Empty title={t("noIntegrations")} detail={t("noIntegrationsDetail")} />)}
-        {view === "settings" && (isLocal ? <LocalSettings key={local?.config?.team_url} state={local} changed={changed} dirty={setDirty} />
+        {view === "settings" && (isLocal ? <LocalSettings key={local?.config?.team_url} state={local} changed={changed} dirty={setDirty}
+          login={() => guard(() => { setLoginTarget("settings"); setAccountLogin(true); })} />
           : project && (projectAdmin ? <ProjectSettings key={project.id} project={project} changed={changed} dirty={setDirty} /> : <Empty title={t("forbidden")} />))}
       </main><footer className="page-footer"><span>StarMem</span><span>{t(isLocal ? "footerLocal" : "footerTeam")}</span></footer></div>
     </div>}

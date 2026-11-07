@@ -52,9 +52,9 @@ bun run start
 Keep the service running and open http://127.0.0.1:37720. The local dashboard only
 listens on loopback and does not require website sign-in.
 
-1. Sign in to the team website and issue a separate device key for this computer.
-2. Copy and save it immediately. The full key is shown only once.
-3. Open local Settings and enter https://agent.starai.chat and your device key.
+1. Ask the administrator to create your account and assign its projects.
+2. Click Sign in to team in the local dashboard. Enter https://agent.starai.chat, your email and password.
+3. Assigned projects, background sync and MCP use your account automatically. No manual device key is required. Login survives service restarts; signing out disconnects synchronization.
 4. The default source is Local service API. It only uses independently
    callable API environment settings available to the StarMem local service; it
    does not read Codex/Claude's internal model selection.
@@ -63,7 +63,7 @@ listens on loopback and does not require website sign-in.
    model URL, name, API type and key instead.
 6. Save and check the connection and model configuration status.
 
-Model keys stay local. Empty key fields preserve existing keys when saving.
+Model keys and account sessions stay local; passwords are not stored. Empty model key fields preserve existing keys. Sign out before switching teams.
 Automatic mode reads `OPENAI_API_KEY` and `OPENAI_MODEL` from the StarMem local
 service environment. Use `STARMEM_HOST_MODEL_BASE_URL` and
 `STARMEM_HOST_MODEL_NAME` for an OpenAI-compatible endpoint. A subscription
@@ -106,7 +106,7 @@ Set the team server address to: xxx. Here xxx means the HTTPS root URL of the St
 
 After verifying the cloud deployment, install or update StarMem locally from that GitHub repository. Check the current Agent's supported MCP and Hooks format. Back up any existing config before editing, change only StarMem-related entries, and do not enable StarMem and Claude-Mem collection together.
 
-Guide me to open the local StarMem dashboard at http://127.0.0.1:37720 and enter the team URL and device key in Settings, then select a summary model source. If the local service has no independently callable model API, explain that a subscription session is not an API credential and have me enter the model API URL, model name, API type and API key directly in local Settings. Do not ask me to send device or API keys in chat. Never put secrets in MCP config, commands, logs or the team server; keep them in local settings only.
+Guide me to open the local StarMem dashboard at http://127.0.0.1:37720 and sign in with the team URL, email and password to access assigned projects. No manual device key is required. Then select a summary model source in Settings. If the local service has no independently callable model API, explain that a subscription session is not an API credential and have me enter the model API URL, model name, API type and API key directly in local Settings. Do not ask me to send passwords or API keys in chat. Never put secrets in MCP config, commands, logs or the team server; keep them in local settings only.
 
 Then configure StarMem MCP and required Hooks for this repository using the client's supported format. Ensure MCP runs in the target repository directory. After restarting the Agent, verify project_search, project_brief and project_handoff, and explain how to confirm a new session creates a local summary and reaches the upload queue. Stop and let me handle any login or secret-entry step in the local UI.
 ```
