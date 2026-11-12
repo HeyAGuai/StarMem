@@ -181,7 +181,20 @@ nav button.nav-active { background: transparent; color: var(--color-ink); font-w
 .memory-layout, .team-memory-layout { display: flex; flex-direction: column; gap: 18px; }
 .context-panel { order: -1; display: flex; flex-wrap: wrap; gap: 16px 28px; border: 0; padding: 0 0 8px; }
 .context-title { width: 100%; margin: 0; }
-.context-item, .context-row { width: 220px; max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.context-panel { display: grid; grid-template-columns: repeat(4, minmax(140px, 1fr)); gap: 18px 24px; }
+.context-title, .context-title h2 { color: var(--color-ink); }
+.context-item, .context-row { width: auto; margin: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.context-item>span, .context-row>span:first-child { color: var(--color-ink-2); }
+.context-item strong, .context-row { color: var(--color-ink); }
+dialog.modal.drawer {
+  position: fixed; inset: 0 0 0 auto; width: min(560px, 100%); height: 100dvh; max-height: 100dvh; margin: 0;
+  display: flex; flex-direction: column; overflow: hidden; border-radius: 0;
+  background: var(--color-well); color: var(--color-well-ink);
+}
+dialog.modal.drawer > header, dialog.modal.drawer > footer { flex: none; background: var(--color-well); color: var(--color-well-ink); }
+dialog.modal.drawer > .memory-detail, dialog.modal.drawer > .form-body, dialog.modal.drawer > article { flex: 1; min-height: 0; overflow: auto; background: var(--color-well); color: var(--color-well-ink); }
+dialog.modal.drawer :is(h2, h3, p, li, dd, dt, small, .summary, .field-hint) { color: var(--color-well-ink); }
+dialog.modal.drawer :is(.summary, .field-hint, .memory-detail ul, .detail-meta dt) { color: var(--color-well-muted); }
 .deck-tools .secondary, .deck-tools .sidebar-status { white-space: nowrap; flex-shrink: 0; }
 .table-scroll, .settings-form, .accounts-section { background: var(--color-paper); }
 .guide-layout { display: block; max-width: 920px; padding-top: 28px; }
