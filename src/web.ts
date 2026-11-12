@@ -24,7 +24,7 @@ export function mountUi(app: Hono) {
   });
   app.get("/assets/*", async c => {
     const file = c.req.path.replace("/assets/", "");
-    if (!/^[\w.-]+\.(?:js|css|png|webp|ico)$/.test(file)) return c.notFound();
+    if (!/^[\w.-]+\.(?:js|css|png|webp|ico|ttf|txt)$/.test(file)) return c.notFound();
     const asset = Bun.file(join(dir, file));
     if (!await asset.exists()) return c.notFound();
     return new Response(asset);

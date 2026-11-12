@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Bug, Check, FileText, FolderGit2, GitBranch, Globe2, KeyRound, Laptop, Lightbulb, ListFilter, LoaderCircle, LockKeyhole, LogIn, LogOut, Menu, Moon, Pencil, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, Sun, Trash2, Upload, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Bug, Check, ChevronDown, FileText, FolderGit2, GitBranch, Globe2, KeyRound, Laptop, Lightbulb, ListFilter, LoaderCircle, LockKeyhole, LogIn, LogOut, Menu, Moon, Pencil, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, Sun, Trash2, Upload, Users, X } from "lucide-react";
 import { zh, en, type TextKey } from "./i18n.ts";
 import { Guide } from "./guide.tsx";
 import { memoryTypes, type LocalConfig, type MemoryActivity } from "../shared/types.ts";
@@ -255,7 +255,7 @@ function Detail({ memory, close, retract, canRetract, retry, canReview, saveRevi
 }
 function Status({ state }: { state: string }) {
   const { t } = useI18n();
-  return <span className={`status status-${state}`}><span />{t(state)}</span>;
+  return <span className={`status status-${state}`}>{t(state)}</span>;
 }
 function MemoryRows({ memories, open }: { memories: Memory[]; open: (m: Memory) => void }) {
   const { t, locale } = useI18n();
@@ -742,7 +742,7 @@ function App() {
               await signOut();
             }} className="icon-button"><LogOut size={16} /><span className="sr-only">{t("signOut")}</span></AsyncAction></div>
             : isLocal && <button className="secondary" onClick={() => { setLoginTarget("shared"); setAccountLogin(true); }}><LogIn size={16} />{t("loginTeam")}</button>}
-          <span className="sidebar-status"><span className="live-dot" />{t(isLocal ? "footerLocal" : "footerTeam")}</span></div>
+          <span className="sidebar-status">{t(isLocal ? "footerLocal" : "footerTeam")}</span></div>
       </header>
       <div className={`destination-rail ${mobileNav ? "mobile-open" : ""}`}><span className="mobile-menu"><IconButton title={t("overview")} onClick={() => setMobileNav(!mobileNav)}><Menu size={20} /></IconButton></span>
         <nav aria-label={t("overview")}>{nav.map(({ key, icon: Icon, label, group }) => <div className="nav-item" key={key}>
@@ -751,7 +751,7 @@ function App() {
           <Icon size={17} /><span>{t(label)}</span>{key === "queue" && stats.failed_retrying > 0 && <span className="nav-count">{number(stats.failed_retrying, locale)}</span>}</button></div>)}</nav></div>
       {mobileNav && <button className="nav-scrim" aria-label={t("close")} onClick={() => setMobileNav(false)} />}
       <div className="app-main">
-        <main className="content panel-enter" key={`${view}-${localMemory ? localProjectId : projectId}`}><div className="page-heading"><div><p className="stage-scope">{localMemory ? view === "settings" ? t("settings") : localProjectLabel(localProject) : project?.name || t("projects")}</p><h1>{title}</h1>{(!isLocal || sharedView) && project?.description && <p className="page-description">{project.description}</p>}</div><div className="heading-actions">
+        <main className="content" key={`${view}-${localMemory ? localProjectId : projectId}`}><div className="page-heading"><div><div className="topbar-left"><h1>{title}</h1>{view !== "settings" && <strong>{localMemory ? localProjectLabel(localProject) : project?.name || t("projects")}</strong>}</div>{(!isLocal || sharedView) && project?.description && <p className="page-description">{project.description}</p>}</div><div className="heading-actions">
           <IconButton title={t("refresh")} onClick={changed} disabled={loading}><RefreshCw size={17} className={loading ? "spin" : ""} /></IconButton>
           {["memories", "shared", "queue"].includes(view) && (localMemory ? localProject?.repo : projectId) && <button className="secondary" onClick={() => void openHandoff()}><FileText size={16} />{t("handoff")}</button>}
           {isLocal && view === "memories" && <button className="primary" onClick={addNote}><Plus size={16} />{t("addNote")}</button>}
@@ -788,7 +788,20 @@ function App() {
           {view !== "queue" && <Tabs active={memoryTab} onChange={value => { setMemoryTab(value); setOffset(0); }} values={[
             { value: "all", label: t("all") }, ...(!localMemory ? [{ value: "recent", label: t("recentUpdates") }, { value: "mine", label: t("myContributions") }] : []),
             { value: "review", label: t("needs_review") }]} />}
-          <div className={`memory-layout ${localMemory ? "" : "team-memory-layout"}`}><section className="records-section">
+          <div className={`memory-layout ${localMemory ? "" : "team-memory-layout"}`}>{localMemory && <details className="context-panel">
+            <summary className="context-title"><ShieldCheck size={17} /><h2>{t("localStatus")}</h2>
+              <span className="context-summary">{t("teamConnection")}<Status state={local?.account ? "connected" : "disconnected"} /></span>
+              <span className="context-summary">{t("model")}<Status state={local?.model_configured ? "configured" : "unconfigured"} /></span><ChevronDown size={16} />
+            </summary><div className="context-details">
+              <ContextItem label={t("localProject")} value={localProjectLabel(localProject)} />
+              {localProject && <ContextItem label={t("repository")} value={localProject.repo || t(localProject.kind === "directory" ? "directoryProject" : "unassignedProject")} />}
+              <ContextItem label={t("serviceRepository")} value={local?.context?.repo || t("noRepoContext")} /><ContextItem label={t("serviceBranch")} value={local?.context?.branch || "-"} />
+              <div className="context-row"><span>{t("teamConnection")}</span><Status state={local?.account ? "connected" : "disconnected"} /></div>
+              <div className="context-row"><span>{t("model")}</span><Status state={local?.model_configured ? "configured" : "unconfigured"} /></div>
+              {local?.observer_error && <div className="context-warning">{t(local.observer_error)}</div>}{local?.connection_error && <div className="context-warning">{t(local.connection_error)}</div>}
+              <ContextItem label={t("lastProcessed")} value={formatDate(local?.last_processed_at, locale)} />
+              <button className="text-button" onClick={() => navigate("settings")}>{t("settings")}<ArrowRight size={15} /></button>
+            </div></details>}<section className="records-section">
             <div className="records-toolbar"><div className="list-heading"><FileText size={16} /><h2>{t(view === "queue" ? "pendingMemories" : "allMemories")}</h2><span>{number(total, locale)}</span></div><form className="search" onSubmit={e => { e.preventDefault(); setSearch(q); setOffset(0); }}><Search size={16} />
               <input aria-label={t("search")} placeholder={t("searchPlaceholder")} value={q} onChange={e => setQ(e.target.value)} /><button title={t("searchAction")} aria-label={t("searchAction")}><ArrowRight size={16} /></button></form>
               {view === "queue" ? <SelectControl label={t("status")} value={filter} onChange={value => { setFilter(value); setOffset(0); }} options={[{ value: "", label: t("all") }, ...["pending_classification", "approved", "failed_retrying"].map(value => ({ value, label: t(value) }))]} />
@@ -804,16 +817,7 @@ function App() {
               <span>{total ? `${offset + 1}–${Math.min(total, offset + Number(pageSize))} / ${total}` : "0 / 0"}</span>
               <button className="secondary" disabled={loading || offset === 0} onClick={() => setOffset(n => Math.max(0, n - Number(pageSize)))}><ArrowLeft size={15} />{t("previous")}</button>
               <button className="secondary" disabled={loading || !more} onClick={() => setOffset(n => n + Number(pageSize))}>{t("next")}<ArrowRight size={15} /></button></div>
-          </section>{localMemory && <aside className="context-panel"><div className="context-title"><ShieldCheck size={17} /><h2>{t("localStatus")}</h2></div>
-            <ContextItem label={t("localProject")} value={localProjectLabel(localProject)} />
-              {localProject && <ContextItem label={t("repository")} value={localProject.repo || t(localProject.kind === "directory" ? "directoryProject" : "unassignedProject")} />}
-              <ContextItem label={t("serviceRepository")} value={local?.context?.repo || t("noRepoContext")} /><ContextItem label={t("serviceBranch")} value={local?.context?.branch || "-"} />
-              <div className="context-row"><span>{t("teamConnection")}</span><Status state={local?.account ? "connected" : "disconnected"} /></div>
-              <div className="context-row"><span>{t("model")}</span><Status state={local?.model_configured ? "configured" : "unconfigured"} /></div>
-              {local?.observer_error && <div className="context-warning">{t(local.observer_error)}</div>}{local?.connection_error && <div className="context-warning">{t(local.connection_error)}</div>}
-              <ContextItem label={t("lastProcessed")} value={formatDate(local?.last_processed_at, locale)} />
-              <button className="text-button" onClick={() => navigate("settings")}>{t("settings")}<ArrowRight size={15} /></button>
-          </aside>}</div>
+          </section></div>
         </>}
         {!isLocal && !["memories", "settings", "guide"].includes(view) && <div className="records-toolbar management-toolbar"><div className="search"><Search size={16} /><input aria-label={t("searchList")} placeholder={t("searchList")} value={listQuery} onChange={e => setListQuery(e.target.value)} /></div>
           <SelectControl label={t("listFilter")} value={listFilter} options={[{ value: "", label: t("all") }, ...(listOptions[view] || []).map(value => ({ value, label: t(value) }))]} onChange={setListFilter} /></div>}

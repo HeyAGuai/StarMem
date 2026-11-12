@@ -77,7 +77,7 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await expect(page.getByRole("dialog")).not.toBeVisible();
   await expect(page.getByRole("cell", { name: "星记验收项目", exact: false })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "仓库", exact: true }).click();
-  await page.getByRole("button", { name: "添加仓库", exact: true }).click();
+  await page.locator(".heading-actions").getByRole("button", { name: "添加仓库", exact: true }).click();
   await page.getByRole("dialog").getByLabel("仓库", { exact: true }).fill("git@github.com:starmem-fixture/app.git");
   await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
@@ -1076,7 +1076,7 @@ test("signed-out local projects isolate notes, pagination and statistics with pe
   await page.getByRole("combobox", { name: "本地项目", exact: true }).click();
   await page.screenshot({ path: join(output, "local-project-mobile-menu.png"), animations: "disabled" });
   await page.getByRole("option", { name: "second-project", exact: true }).click();
-  await expect(page.locator(".sidebar")).not.toHaveClass(/mobile-open/);
+  await expect(page.locator(".destination-rail")).not.toHaveClass(/mobile-open/);
   await expect(page.locator(".list-heading>span")).toHaveText("12");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: join(output, "local-project-mobile.png"), animations: "disabled", fullPage: true });

@@ -48,6 +48,7 @@ export function SelectControl({ label, value, options, onChange, searchable = fa
   label: string; value: string; options: { value: string; label: string }[];
   onChange: (value: string) => void; searchable?: boolean; disabled?: boolean;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
   const [retained, setRetained] = useState(false);
   const [position, setPosition] = useState({ left: 0, top: 0, width: 200 });
@@ -103,7 +104,7 @@ export function SelectControl({ label, value, options, onChange, searchable = fa
       <div role="listbox" aria-label={label}>{shown.map(option => <button type="button" role="option" key={option.value}
         aria-selected={option.value === value} onClick={() => { onChange(option.value); setOpen(false); trigger.current?.focus(); }}>
         <span>{option.label}</span>{option.value === value && <Check size={15} />}</button>)}
-        {!shown.length && <p className="select-empty">—</p>}</div>
+        {!shown.length && <p className="select-empty">{t("noMatches")}</p>}</div>
     </div>}
   </div>;
 }
