@@ -99,9 +99,9 @@ export function Guide({ locale, brand, language }: { locale: "zh-CN" | "en-US"; 
     else window.scrollTo({ top: 0 });
   }
   return <div className="guide-page"><header className="guide-header">{brand}<div>{language}<a className="secondary" href="#memories"><ArrowLeft size={15} />{text.back}</a></div></header>
-    <main className="guide-layout"><aside className="guide-toc"><span className="eyebrow">STARMEM / DOCS</span><h1>{text.title}</h1>
+    <main className="guide-layout"><aside className="guide-toc"><h1>{text.title}</h1>
       <div className="guide-topics" role="navigation" aria-label={text.title}>{text.topics.map((item, i) => <button key={item.title}
-        aria-current={index === i ? "page" : undefined} onClick={() => select(i)}><span>{String(i + 1).padStart(2, "0")}</span>{item.title}<ArrowRight size={14} /></button>)}</div>
+        aria-current={index === i ? "page" : undefined} onClick={() => select(i)}>{item.title}</button>)}</div>
       <a className="guide-download" href={locale === "zh-CN" ? "/user-guide.md" : "/user-guide.en.md"} download><Download size={16} />{text.download}</a></aside>
       <article className="guide-article" key={`${locale}-${index}`}><div className="guide-kicker"><BookOpen size={16} />{text.intro}</div>
         <h2>{topic.title}</h2><p className="guide-summary">{topic.summary}</p>

@@ -728,30 +728,30 @@ function App() {
     : !info ? <div className="initial"><Brand />{error ? <><p role="alert">{t(error)}</p><button className="secondary" onClick={changed}>{t("retry")}</button></> : <LoaderCircle className="spin" />}</div>
     : !isLocal && !user ? <><div className="login-language">{language}</div><Login setup={!!info.setup_required} tokenRequired={info.setup_token_required !== false} onLogin={() => { setAuthResolved(false); changed(); }} /></>
     : <div className="app-shell">
-      <aside className={`sidebar ${mobileNav ? "mobile-open" : ""}`}><Brand /><div className="workspace-label">{workspaceLabel}</div>
+      <header className="command-deck"><div className="deck-brand"><Brand /><span className="workspace-label">{workspaceLabel}</span></div>
         {isLocal && ["memories", "queue"].includes(view) && <div className="project-picker">
           <div className="project-picker-label"><Laptop size={15} /><span>{t("localScope")}</span></div><SelectControl label={t("localProject")} value={localProjectId}
           options={[{ value: "", label: t("allLocalProjects") }, ...localProjects.map(p => ({ value: p.id, label: localProjectLabel(p) }))]} onChange={selectLocalProject} searchable /></div>}
         {(!isLocal || sharedView) && <div className="project-picker">
           <div className="project-picker-label"><Users size={15} /><span>{t("teamScope")}</span></div><SelectControl label={t("project")} value={projectId}
           options={projects.length ? projects.map(p => ({ value: p.id, label: p.name })) : [{ value: "", label: t("noProject") }]} onChange={selectProject} searchable /></div>}
-        <nav aria-label={t("overview")}>{nav.map(({ key, icon: Icon, label, group }) => <div className="nav-item" key={key}>
-          {!isLocal && group && <div className="nav-group">{t(group)}</div>}
-          <button className={view === key ? "nav-active" : ""} onClick={() => navigate(key)} aria-current={view === key ? "page" : undefined}>
-          <Icon size={17} /><span>{t(label)}</span>{key === "queue" && stats.failed_retrying > 0 && <span className="nav-count">{number(stats.failed_retrying, locale)}</span>}</button></div>)}</nav>
-        <div className="sidebar-bottom"><a className="sidebar-help" href="#guide"><BookOpen size={17} />{t("guide")}<ArrowUpRight size={14} /></a><div className="sidebar-status"><span className="live-dot" />{t(isLocal ? "footerLocal" : "footerTeam")}</div>
+        <div className="deck-tools"><IconButton title={t(theme === "dark" ? "lightTheme" : "darkTheme")} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</IconButton><a className="topbar-help" href="#guide" title={t("guide")}><BookOpen size={16} /><span>{t("guide")}</span></a>{language}
           {user ? <div className="user-line"><span className="avatar">{user.name.slice(0, 1)}</span><div><strong>{user.name}</strong><small>{t(user.role || "member")}</small></div>
             <AsyncAction action={async () => {
               if (dirty) { setPendingNavigation(() => () => { void signOut().catch(e => setError(code(e))); }); return; }
               await signOut();
             }} className="icon-button"><LogOut size={16} /><span className="sr-only">{t("signOut")}</span></AsyncAction></div>
-            : isLocal && <button className="secondary full" onClick={() => { setLoginTarget("shared"); setAccountLogin(true); }}><LogIn size={16} />{t("loginTeam")}</button>}</div>
-      </aside>
+            : isLocal && <button className="secondary" onClick={() => { setLoginTarget("shared"); setAccountLogin(true); }}><LogIn size={16} />{t("loginTeam")}</button>}
+          <span className="sidebar-status"><span className="live-dot" />{t(isLocal ? "footerLocal" : "footerTeam")}</span></div>
+      </header>
+      <div className={`destination-rail ${mobileNav ? "mobile-open" : ""}`}><span className="mobile-menu"><IconButton title={t("overview")} onClick={() => setMobileNav(!mobileNav)}><Menu size={20} /></IconButton></span>
+        <nav aria-label={t("overview")}>{nav.map(({ key, icon: Icon, label, group }) => <div className="nav-item" key={key}>
+          {!isLocal && group && <div className="nav-group">{t(group)}</div>}
+          <button className={view === key ? "nav-active" : ""} onClick={() => navigate(key)} aria-current={view === key ? "page" : undefined}>
+          <Icon size={17} /><span>{t(label)}</span>{key === "queue" && stats.failed_retrying > 0 && <span className="nav-count">{number(stats.failed_retrying, locale)}</span>}</button></div>)}</nav></div>
       {mobileNav && <button className="nav-scrim" aria-label={t("close")} onClick={() => setMobileNav(false)} />}
-      <div className="app-main"><header className="topbar"><div className="topbar-left"><span className="mobile-menu"><IconButton title={t("overview")} onClick={() => setMobileNav(!mobileNav)}><Menu size={20} /></IconButton></span>
-        <span>{workspaceLabel}</span><span className="breadcrumb-slash">/</span><strong>{localMemory ? view === "settings" ? t("settings") : localProjectLabel(localProject) : project?.name || t("projects")}</strong></div>
-        <div className="topbar-actions"><IconButton title={t(theme === "dark" ? "lightTheme" : "darkTheme")} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</IconButton><a className="topbar-help" href="#guide" title={t("guide")}><BookOpen size={16} /><span>{t("guide")}</span></a>{language}</div></header>
-        <main className="content panel-enter" key={`${view}-${localMemory ? localProjectId : projectId}`}><div className="page-heading"><div><h1>{title}</h1>{(!isLocal || sharedView) && project?.description && <p className="page-description">{project.description}</p>}</div><div className="heading-actions">
+      <div className="app-main">
+        <main className="content panel-enter" key={`${view}-${localMemory ? localProjectId : projectId}`}><div className="page-heading"><div><p className="stage-scope">{localMemory ? view === "settings" ? t("settings") : localProjectLabel(localProject) : project?.name || t("projects")}</p><h1>{title}</h1>{(!isLocal || sharedView) && project?.description && <p className="page-description">{project.description}</p>}</div><div className="heading-actions">
           <IconButton title={t("refresh")} onClick={changed} disabled={loading}><RefreshCw size={17} className={loading ? "spin" : ""} /></IconButton>
           {["memories", "shared", "queue"].includes(view) && (localMemory ? localProject?.repo : projectId) && <button className="secondary" onClick={() => void openHandoff()}><FileText size={16} />{t("handoff")}</button>}
           {isLocal && view === "memories" && <button className="primary" onClick={addNote}><Plus size={16} />{t("addNote")}</button>}
@@ -769,7 +769,7 @@ function App() {
         {notice && <div role="status" className="toast"><Check size={16} />{t(notice)}<IconButton title={t("close")} onClick={() => setNotice("")}><X size={15} /></IconButton></div>}
         {sharedView && !user && <Empty title={t("loginTeam")} detail={t("localLoginHint")}><button className="primary" onClick={() => { setLoginTarget("shared"); setAccountLogin(true); }}>{t("signIn")}</button></Empty>}
         {(isLocal ? !!local : !loading) && view === "memories" && !search && (isLocal ? !local?.model_configured || !local?.account : !project || project.repo_count === 0) &&
-          <section className="onboarding" aria-label={t("getStarted")}><div className="onboarding-heading"><div><span className="eyebrow">{t("getStarted")}</span><h2>{t(isLocal ? "chooseUsageMode" : "prepareProject")}</h2></div><a href="#guide">{t("readGuide")}<ArrowUpRight size={14} /></a></div>
+          <section className="onboarding" aria-label={t("getStarted")}><div className="onboarding-heading"><div><h2>{t(isLocal ? "chooseUsageMode" : "prepareProject")}</h2></div><a href="#guide">{t("readGuide")}<ArrowUpRight size={14} /></a></div>
             {isLocal ? <div className="onboarding-steps onboarding-choice">
               <button onClick={() => navigate("settings")}><Laptop size={17} /><strong>{t("localOnlyPath")}</strong><small>{t("localOnlyPathHint")}</small><ArrowRight size={16} /></button>
               <button onClick={() => user ? navigate("settings") : guard(() => { setLoginTarget("shared"); setAccountLogin(true); })}><Users size={17} /><strong>{t("teamPath")}</strong><small>{t(user ? "teamPathConnectedHint" : "teamPathHint")}</small><ArrowRight size={16} /></button>

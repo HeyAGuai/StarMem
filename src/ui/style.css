@@ -1,8 +1,14 @@
-:root {
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: #27272a; background: #fff; font-synthesis: none; font-size: 14px; line-height: 1.6;
-  --accent: #18745d; --muted: #71717a; --line: #ececef; --soft: #f6f6f7;
-}
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: Dusk (deal 1/3, seed starmem-team-project-memory-e630) · redesign: full
+ * nav: kept sidebar · signature: memory ledger as a bone well · states: loading, empty, error · dusk: well/periwinkle-apricot/slate
+ * axes: dark/grotesk-sans/cool · posture: committed · contrast: pending · v2.0.0 */
+/* Hallmark · pre-emit critique: P_ H_ E_ S_ R_ V_ · weakest: palette, replaced the green Inter shell */
+@import "./tokens.css";
+@import "./base.css";
+:root, :root[data-theme="dark"] { color-scheme: dark; }
+html, body { overflow-x: clip; }
+body { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-body); font-size: 14px; }
+h1, h2, h3 { max-width: none; letter-spacing: 0; }
+a { color: var(--color-accent); }
 * { box-sizing: border-box; letter-spacing: 0; }
 body { margin: 0; }
 button, input, select, textarea { font: inherit; }
@@ -273,7 +279,7 @@ td small { display: block; margin-top: 5px; color: #687585; max-width: 280px; ov
 .code-example button { font-size: 12px; min-height: 30px; }
 .code-example pre { padding: 18px; margin: 0; overflow-x: auto; color: #30475e; background: #f8f9fb; line-height: 1.9; }
 .code-example>p { font-size: 12px; padding: 8px 15px; color: #087b68; }
-.guide-note { border-left: 3px solid #d4ac5b; background: #fdf8ed; color: #795d2c; font-size: 13px; line-height: 1.9; padding: 15px 18px; margin: 25px 0 30px; }
+.guide-note { border: 1px solid var(--color-rule); background: var(--color-paper-2); color: var(--color-ink-2); font-size: 13px; line-height: 1.9; padding: 15px 18px; margin: 25px 0 30px; }
 .guide-pager { display: flex; align-items: stretch; justify-content: space-between; gap: 12px; padding-top: 23px; border-top: 1px solid var(--line); }
 .mobile-menu, .nav-scrim { display: none; }
 .spin { animation: spin 1.1s linear infinite; }
@@ -378,12 +384,12 @@ td small { display: block; margin-top: 5px; color: #687585; max-width: 280px; ov
 .detail-tabs button { flex: 1; min-width: 0; padding: 12px 4px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #687386; font-size: 13px; }
 .detail-tabs button[aria-selected="true"] { color: #177a63; border-bottom-color: #177a63; }
 .activity-list { list-style: none; margin: 0; padding: 0; }
-.activity-list>li { border-left: 2px solid #dfe7e4; padding: 0 0 22px 16px; overflow-wrap: anywhere; }
+.activity-list>li { border-top: 1px solid var(--color-rule); padding: 16px 0; overflow-wrap: anywhere; }
 .activity-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
 .activity-heading strong { font-size: 13px; }
 .activity-heading time { color: #687386; font-size: 12px; }
 .activity-list p { margin: 7px 0; font-size: 13px; }
-.review-snapshot { padding-left: 12px; border-left: 2px solid #dce2ec; }
+.review-snapshot { padding-top: 12px; border-top: 1px solid var(--color-rule); }
 .memory-relation { display: flex; align-items: center; gap: 10px; padding: 14px 0; width: 100%; text-align: left; background: transparent; border: 0; border-bottom: 1px solid #e6e9ee; }
 .memory-relation>span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .memory-relation small { display: block; font-size: 11px; color: #687386; margin-top: 5px; }
