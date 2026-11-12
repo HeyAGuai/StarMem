@@ -65,8 +65,15 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await page.getByRole("button", { name: "创建管理员账号", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目记忆", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "准备你的第一个项目", exact: true })).toBeVisible();
-  await expect(page.getByText("项目协作", { exact: true })).toBeVisible();
-  await expect(page.getByText("团队管理", { exact: true })).toBeVisible();
+  for (const width of [1440, 1024, 768, 701]) {
+    await page.setViewportSize({ width, height: 1000 });
+    for (const label of ["项目协作", "项目管理", "团队管理"]) {
+      await expect(page.getByRole("navigation").getByText(label, { exact: true })).toBeHidden();
+    }
+    await expect(page.getByRole("navigation").getByRole("button", { name: "冲突检测", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole("navigation").getByRole("button", { name: "成员", exact: true }).click();
   await expect(page.getByRole("cell", { name: "test-admin@example.test", exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "项目", exact: true }).click();
@@ -137,6 +144,13 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: join(output, "team-mobile-zh.png"), fullPage: true });
   await page.getByRole("button", { name: "概览", exact: true }).click();
+  for (const [label, destination] of [["项目协作", "冲突检测"], ["项目管理", "仓库"], ["团队管理", "设备与集成"]]) {
+    const group = page.getByRole("navigation").getByText(label, { exact: true });
+    await expect(group).toBeVisible();
+    const button = page.getByRole("navigation").getByRole("button", { name: destination, exact: true });
+    expect((await group.boundingBox())!.y + (await group.boundingBox())!.height).toBeLessThanOrEqual((await button.boundingBox())!.y);
+  }
+  await page.screenshot({ path: join(output, "team-mobile-navigation-zh.png"), animations: "disabled", fullPage: true });
   await page.getByRole("navigation").getByRole("button", { name: "成员", exact: true }).click();
   await expect(page.getByRole("heading", { name: "成员", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 1000 });
