@@ -78,11 +78,24 @@ for (const theme of ["light", "dark"]) {
     await page.getByLabel("模型来源").selectOption("api");
     await expect(page.getByLabel("模型接口地址")).toBeVisible();
     expect(await contrast(page.getByLabel("模型接口地址"))).toBeGreaterThanOrEqual(4.5);
+    const sections = page.locator(".local-settings-grid>.settings-section");
+    const [teamBounds, modelBounds] = await sections.evaluateAll(elements => elements.map(element => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    }));
+    expect(modelBounds.x).toBeGreaterThan(teamBounds.x + teamBounds.width);
+    expect(modelBounds.y).toBe(teamBounds.y);
     await page.screenshot({ path: join(output, `ui-${theme}-settings.png`), animations: "disabled" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileTeam = (await sections.nth(0).boundingBox())!, mobileModel = (await sections.nth(1).boundingBox())!;
+    expect(mobileModel.y).toBeGreaterThan(mobileTeam.y + mobileTeam.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: join(output, `ui-${theme}-settings-mobile.png`), animations: "disabled", fullPage: true });
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole("navigation").getByRole("button", { name: "本机私有", exact: true }).click();
     await page.getByRole("button", { name: "放弃更改", exact: true }).click();
     await expect(row).toBeVisible();
-    for (const width of [320, 375, 390, 768, 1280, 1920]) {
+    for (const width of [320, 375, 390, 768, 980, 1100, 1280, 1920]) {
       await page.setViewportSize({ width, height: width === 1280 ? 800 : 900 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${theme} at ${width}`).toBe(true);
       const brand = (await page.locator(".deck-brand").boundingBox())!;

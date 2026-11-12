@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Bug, Check, ChevronDown, FileText, FolderGit2, GitBranch, Globe2, KeyRound, Laptop, Lightbulb, ListFilter, LoaderCircle, LockKeyhole, LogIn, LogOut, Menu, Moon, Pencil, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, Sun, Trash2, Upload, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Bug, Check, ChevronDown, FileText, FolderGit2, GitBranch, Globe2, KeyRound, Laptop, Lightbulb, ListFilter, LoaderCircle, LockKeyhole, LogIn, LogOut, Menu, Moon, Pause, Pencil, Play, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sparkles, Sun, Trash2, Upload, Users, X } from "lucide-react";
 import { zh, en, type TextKey } from "./i18n.ts";
 import { Guide } from "./guide.tsx";
 import { memoryTypes, type LocalConfig, type MemoryActivity } from "../shared/types.ts";
@@ -9,6 +9,7 @@ import { I18n, useI18n, type Locale } from "./context.tsx";
 import { AsyncAction, CopyContent, DialogPresence, DiscardPrompt, Loading, PanelError, PasswordInput, SelectControl, Tabs, useUnloadGuard } from "./controls.tsx";
 import { CommitLookup, LocalAccountLogin, ProjectSettings, UsagePanel, WorkDetail } from "./panels.tsx";
 import { ManualShare } from "./sharing.tsx";
+import { AmbientBackground } from "./motion.tsx";
 import "./style.css";
 import "./workspace.css";
 
@@ -295,12 +296,12 @@ function LocalSettings({ state, changed, dirty, login }: { state: any; changed: 
       if (modelInput) modelInput.value = "";
       dirty(false); changed(); setSaved(true);
     } catch (e) { setError(code(e)); } finally { setBusy(false); }
-  }}><fieldset disabled={busy}><section className="settings-section"><h2><Users size={18} />{t("teamConnection")}</h2><Status state={state.account ? "connected" : "disconnected"} />
+  }}><fieldset disabled={busy} className="local-settings-grid"><section className="settings-section"><div className="settings-section-heading"><h2><Users size={18} />{t("teamConnection")}</h2><Status state={state.account ? "connected" : "disconnected"} /></div>
     <label>{t("teamUrl")}<input name="team_url" type="url" required readOnly={!!state.account} defaultValue={config.team_url} /></label>
     {state.account ? <p>{state.account.name} · {state.account.email}</p>
       : <button type="button" className="secondary" onClick={login}><LogIn size={16} />{t("loginTeam")}</button>}
     <p className="field-hint">{t("accountConnectionHint")}</p></section>
-    <section className="settings-section"><h2><Laptop size={18} />{t("model")}</h2><Status state={state.model_configured ? "configured" : "unconfigured"} />
+    <section className="settings-section"><div className="settings-section-heading"><h2><Laptop size={18} />{t("model")}</h2><Status state={state.model_configured ? "configured" : "unconfigured"} /></div>
       <label>{t("modelSource")}<select name="model_source" value={modelSource} onChange={e => setModelSource(e.target.value as "auto" | "api")}><option value="auto">{t("autoModel")}</option><option value="api">{t("apiModel")}</option></select></label>
       <p className="field-hint">{t("modelSourceHint")}</p>
       {modelSource === "auto" && <p className="field-hint">{t("autoModelDetails")}</p>}
@@ -345,6 +346,7 @@ function App() {
   const [more, setMore] = useState(false);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -360,9 +362,11 @@ function App() {
   const [workDetail, setWorkDetail] = useState<any>(null), [commitRepo, setCommitRepo] = useState<any>(null), [auditDetail, setAuditDetail] = useState<any>(null), [conflictDetail, setConflictDetail] = useState<any>(null);
   const [dirty, setDirty] = useState(false), [pendingNavigation, setPendingNavigation] = useState<(() => void) | null>(null);
   const [theme, setTheme] = useState(localStorage.getItem("starmem.theme") || "dark"), [slow, setSlow] = useState(false);
+  const [motionPaused, setMotionPaused] = useState(localStorage.getItem("starmem.motion") === "paused");
   const [panelBusy, setPanelBusy] = useState(false);
   useUnloadGuard(dirty);
   const activeRequest = useRef<AbortController | null>(null);
+  const loadedScope = useRef(""), quietRefresh = useRef(false);
   const isLocal = info?.mode === "local";
   const sharedView = isLocal && view === "shared";
   const localMemory = isLocal && !sharedView;
@@ -372,7 +376,11 @@ function App() {
   const localProjectLabel = (p: typeof localProject) => !p ? t("allLocalProjects") : p.kind === "unassigned" ? t("unassignedProject")
     : `${p.name}${p.kind === "directory" ? ` · ${t("directoryProject")}` : ""}${localProjects.some(other => other.id !== p.id && other.name === p.name) ? ` · ${p.repo || p.id.slice(0, 6)}` : ""}`;
   const projectAdmin = project?.member_role === "admin";
-  const changed = () => setRevision(n => n + 1);
+  const changed = () => { quietRefresh.current = false; setRevision(n => n + 1); };
+  const poll = () => {
+    if (document.hidden || activeRequest.current) return;
+    quietRefresh.current = true; setRevision(n => n + 1);
+  };
   const guard = (action: () => void) => dirty ? setPendingNavigation(() => action) : action();
   const navigate = (next: string) => guard(() => {
     setMobileNav(false);
@@ -401,9 +409,9 @@ function App() {
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem("starmem.theme", theme); }, [theme]);
   useEffect(() => { const timer = setTimeout(() => { setSearch(q); setOffset(0); }, 300); return () => clearTimeout(timer); }, [q]);
   useEffect(() => {
-    if (!loading) { setSlow(false); return; }
+    if (!loading && !refreshing) { setSlow(false); return; }
     const timer = setTimeout(() => setSlow(true), 10000); return () => clearTimeout(timer);
-  }, [loading]);
+  }, [loading, refreshing]);
   useEffect(() => {
     const onHash = () => {
       if (dirty && readView() !== view) {
@@ -411,6 +419,7 @@ function App() {
         setPendingNavigation(() => () => { location.hash = next; }); return;
       }
       if (readView() === view) { setMobileNav(false); return; }
+      loadedScope.current = "";
       setRecords([]); setAccounts([]); setMemories([]); setSelected(null); setDialog(null); setConfirmation(null); setIssuedKey("");
       setWorkDetail(null); setCommitRepo(null); setAuditDetail(null); setConflictDetail(null); setHandoffOpen(false);
       setView(readView()); setError(""); setSearch(""); setQ(""); setOffset(0); setFilter(""); setMemoryType(""); setValidity(""); setMemoryTab("all"); setListQuery(""); setListFilter(""); setAccountQuery(""); setAccountFilter(""); setMobileNav(false); setLoading(true);
@@ -461,8 +470,14 @@ function App() {
     const controller = new AbortController();
     activeRequest.current = controller;
     const load = (path: string) => api(path, undefined, undefined, undefined, controller.signal);
+    const scope = JSON.stringify([info.mode, user?.id, projectId, localProjectId, view, search, filter, memoryType, validity, memoryTab, sort, pageSize, offset]);
     (async () => {
-      setLoading(true); setError("");
+      const initial = loadedScope.current !== scope;
+      if (initial) {
+        loadedScope.current = "";
+        setMemories([]); setTotal(0); setMore(false);
+      }
+      setLoading(initial); setRefreshing(!initial && !quietRefresh.current); quietRefresh.current = false; setError("");
       try {
         const queryParams = new URLSearchParams({ q: search, state: filter, type: memoryType, validity, tab: memoryTab, sort, limit: pageSize, offset: String(offset) });
         if (isLocal && !sharedView) {
@@ -508,6 +523,7 @@ function App() {
             }
           } else { setMemories([]); setRecords([]); }
         }
+        if (!cancelled) loadedScope.current = scope;
       } catch (e) {
         if (!cancelled) {
           setError(code(e));
@@ -522,7 +538,7 @@ function App() {
           if (e instanceof ApiError && e.status === 401) { setUser(null); setProjects([]); }
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) { setLoading(false); setRefreshing(false); }
         if (activeRequest.current === controller) activeRequest.current = null;
       }
     })();
@@ -573,20 +589,20 @@ function App() {
       }
     };
     const start = () => {
-      if (!document.hidden && timer === undefined) timer = window.setInterval(changed, 30000);
+      if (!document.hidden && timer === undefined) timer = window.setInterval(poll, 30000);
     };
     const onVisibilityChange = () => {
       if (document.hidden) stop();
-      else { start(); changed(); }
+      else { start(); poll(); }
     };
     start();
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => { stop(); document.removeEventListener("visibilitychange", onVisibilityChange); };
   }, [isLocal]);
   useEffect(() => {
-    if (!isLocal || !(processing || local?.processing)) return;
-    const timer = window.setInterval(changed, 1000); return () => clearInterval(timer);
-  }, [isLocal, processing, local?.processing]);
+    if (!isLocal || view === "settings" || !(processing || local?.processing)) return;
+    const timer = window.setInterval(poll, 2000); return () => clearInterval(timer);
+  }, [isLocal, view, processing, local?.processing]);
 
   async function switchLocale(value: Locale) {
     setLocale(value); localStorage.setItem("starmem.locale", value);
@@ -724,18 +740,22 @@ function App() {
     work: ["task", "risk"], integrations: ["configured", "available"], audit: [...new Set(records.map(row => row.action))] };
 
   return <I18n.Provider value={{ locale, t }}>
+    <AmbientBackground paused={motionPaused} theme={theme} />
     {view === "guide" ? <Guide locale={locale} brand={<Brand />} language={language} />
     : !info ? <div className="initial"><Brand />{error ? <><p role="alert">{t(error)}</p><button className="secondary" onClick={changed}>{t("retry")}</button></> : <LoaderCircle className="spin" />}</div>
     : !isLocal && !user ? <><div className="login-language">{language}</div><Login setup={!!info.setup_required} tokenRequired={info.setup_token_required !== false} onLogin={() => { setAuthResolved(false); changed(); }} /></>
     : <div className="app-shell">
       <header className="command-deck"><div className="deck-brand"><Brand /><span className="workspace-label">{workspaceLabel}</span></div>
         {isLocal && ["memories", "queue"].includes(view) && <div className="project-picker">
-          <div className="project-picker-label"><Laptop size={15} /><span>{t("localScope")}</span></div><SelectControl label={t("localProject")} value={localProjectId}
-          options={[{ value: "", label: t("allLocalProjects") }, ...localProjects.map(p => ({ value: p.id, label: localProjectLabel(p) }))]} onChange={selectLocalProject} searchable /></div>}
+          <SelectControl label={t("localProject")} value={localProjectId} prefix={<span className="project-picker-label"><Laptop size={15} /><span>{t("localScope")}</span></span>}
+          options={[{ value: "", label: t("allLocalProjects") }, ...localProjects.map(p => ({ value: p.id, label: p.kind === "unassigned" ? t("unassignedProject") : p.name,
+            description: p.kind === "directory" ? `${t("directoryProject")}${localProjects.some(other => other.id !== p.id && other.name === p.name) ? `: ${p.repo || p.id}` : ""}` : p.repo }))]} onChange={selectLocalProject} searchable /></div>}
         {(!isLocal || sharedView) && <div className="project-picker">
-          <div className="project-picker-label"><Users size={15} /><span>{t("teamScope")}</span></div><SelectControl label={t("project")} value={projectId}
+          <SelectControl label={t("project")} value={projectId} prefix={<span className="project-picker-label"><Users size={15} /><span>{t("teamScope")}</span></span>}
           options={projects.length ? projects.map(p => ({ value: p.id, label: p.name })) : [{ value: "", label: t("noProject") }]} onChange={selectProject} searchable /></div>}
-        <div className="deck-tools"><IconButton title={t(theme === "dark" ? "lightTheme" : "darkTheme")} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</IconButton><a className="topbar-help" href="#guide" title={t("guide")}><BookOpen size={16} /><span>{t("guide")}</span></a>{language}
+        <div className="deck-tools"><button className="icon-button" aria-label={t(motionPaused ? "resumeMotion" : "pauseMotion")} title={t(motionPaused ? "resumeMotion" : "pauseMotion")} aria-pressed={!motionPaused}
+          onClick={() => { const paused = !motionPaused; setMotionPaused(paused); localStorage.setItem("starmem.motion", paused ? "paused" : "on"); }}>{motionPaused ? <Play size={16} /> : <Pause size={16} />}</button>
+          <IconButton title={t(theme === "dark" ? "lightTheme" : "darkTheme")} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</IconButton><a className="topbar-help" href="#guide" title={t("guide")}><BookOpen size={16} /><span>{t("guide")}</span></a>{language}
           {user ? <div className="user-line"><span className="avatar">{user.name.slice(0, 1)}</span><div><strong>{user.name}</strong><small>{t(user.role || "member")}</small></div>
             <AsyncAction action={async () => {
               if (dirty) { setPendingNavigation(() => () => { void signOut().catch(e => setError(code(e))); }); return; }
@@ -751,8 +771,8 @@ function App() {
           <Icon size={17} /><span>{t(label)}</span>{key === "queue" && stats.failed_retrying > 0 && <span className="nav-count">{number(stats.failed_retrying, locale)}</span>}</button></div>)}</nav></div>
       {mobileNav && <button className="nav-scrim" aria-label={t("close")} onClick={() => setMobileNav(false)} />}
       <div className="app-main">
-        <main className="content" key={`${view}-${localMemory ? localProjectId : projectId}`}><div className="page-heading"><div><div className="topbar-left"><h1>{title}</h1>{view !== "settings" && <strong>{localMemory ? localProjectLabel(localProject) : project?.name || t("projects")}</strong>}</div>{(!isLocal || sharedView) && project?.description && <p className="page-description">{project.description}</p>}</div><div className="heading-actions">
-          <IconButton title={t("refresh")} onClick={changed} disabled={loading}><RefreshCw size={17} className={loading ? "spin" : ""} /></IconButton>
+        <main className={`content page-transition${view === "settings" ? " settings-content" : ""}`} key={`${view}-${localMemory ? localProjectId : projectId}`}><div className="page-heading"><div><div className="topbar-left"><h1>{title}</h1>{view !== "settings" && <strong>{localMemory ? localProjectLabel(localProject) : project?.name || t("projects")}</strong>}</div>{(!isLocal || sharedView) && project?.description && <p className="page-description">{project.description}</p>}</div><div className="heading-actions">
+          <IconButton title={t("refresh")} onClick={changed} disabled={loading || refreshing}><RefreshCw size={17} className={loading || refreshing ? "spin" : ""} /></IconButton>
           {["memories", "shared", "queue"].includes(view) && (localMemory ? localProject?.repo : projectId) && <button className="secondary" onClick={() => void openHandoff()}><FileText size={16} />{t("handoff")}</button>}
           {isLocal && view === "memories" && <button className="primary" onClick={addNote}><Plus size={16} />{t("addNote")}</button>}
           {isLocal && view === "queue" && <AsyncAction className="primary" action={async () => {
@@ -810,8 +830,8 @@ function App() {
               <SelectControl label={t("sort")} value={sort} options={["updated", "newest", "oldest"].map(value => ({ value, label: t(value) }))} onChange={value => { setSort(value); setOffset(0); }} />
               </div>
             {local?.processing && view === "queue" && <div className="processing-band" role="status"><LoaderCircle size={17} className="spin" />{t("queueProcessing")}</div>}
-            {loading ? <Loading /> : error ? null : visibleMemories.length ?
-              <MemoryRows memories={visibleMemories} open={setSelected} /> : <Empty title={t(view === "queue" ? "noQueue" : "noMemories")} detail={t(view === "queue" ? "noQueueDetail" : "noMemoriesDetail")}>
+            {loading ? <Loading /> : visibleMemories.length ?
+              <MemoryRows memories={visibleMemories} open={setSelected} /> : !error && <Empty title={t(view === "queue" ? "noQueue" : "noMemories")} detail={t(view === "queue" ? "noQueueDetail" : "noMemoriesDetail")}>
                 <button className="secondary" onClick={() => { setQ(""); setSearch(""); setFilter(""); setMemoryType(""); setValidity(""); setMemoryTab("all"); setOffset(0); }}>{t("clearFilters")}</button></Empty>}
             <div className="pagination"><SelectControl label={t("pageSize")} value={pageSize} options={["10", "20", "50", "100"].map(value => ({ value, label: t("perPage", { count: value }) }))} onChange={value => { setPageSize(value); setOffset(0); }} />
               <span>{total ? `${offset + 1}–${Math.min(total, offset + Number(pageSize))} / ${total}` : "0 / 0"}</span>

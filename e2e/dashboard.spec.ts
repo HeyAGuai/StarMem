@@ -937,7 +937,7 @@ test("manual sharing previews redaction, retains failed drafts and confirms a re
   await dialog.getByRole("button", { name: "查看共享记忆", exact: true }).click();
   await expect(page.getByRole("heading", { name: "共享记忆", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect(page.getByRole("combobox", { name: "项目", exact: true })).toHaveText(projectName);
+  await expect(page.getByRole("combobox", { name: "项目", exact: true }).locator(".select-value")).toHaveText(projectName);
   await page.getByRole("heading", { name: "手动共享交互验收", exact: true }).click();
   await expect(dialog.locator(".summary")).toContainText("保留回滚版本");
   expect((await dialog.innerText()).includes(secret)).toBe(false);
@@ -996,7 +996,7 @@ test("signed-out local projects isolate notes, pagination and statistics with pe
   page.on("pageerror", error => errors.push(error.name));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(localUrl);
-  await expect(page.getByRole("combobox", { name: "本地项目", exact: true })).toHaveText("全部本地项目");
+  await expect(page.getByRole("combobox", { name: "本地项目", exact: true }).locator(".select-value")).toHaveText("全部本地项目");
   const sharedSelection = await page.evaluate(() => localStorage.getItem("starmem.project"));
   const projects = (await (await page.request.get(`${localUrl}/api/local/memories?private=1`)).json()).projects;
   const second = projects.find((p: any) => p.name === "second-project");
@@ -1056,10 +1056,10 @@ test("signed-out local projects isolate notes, pagination and statistics with pe
   await expect(page.locator(".pagination")).toContainText("1–1 / 1");
   await expect(page.getByRole("button", { name: "上一页", exact: true })).toBeDisabled();
   await page.reload();
-  await expect(page.getByRole("combobox", { name: "本地项目", exact: true })).toHaveText("未归属");
+  await expect(page.getByRole("combobox", { name: "本地项目", exact: true }).locator(".select-value")).toHaveText("未归属");
   await expect(page.getByRole("heading", { name: "未归属的本机笔记", exact: true })).toBeVisible();
   await page.route("**/api/local/memories?**", route => route.fulfill({ status: 503, json: { error: { code: "processing_failed" } } }));
-  await choose("local-notes · 本地目录");
+  await choose("local-notes");
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.locator(".memory-row")).toHaveCount(0);
   await page.unroute("**/api/local/memories?**");

@@ -19,6 +19,7 @@
   --color-disabled: #a2a8b2; --color-disabled-fill: #2c2f34;
   --color-backdrop: #07090bb3; --color-shadow: #00000038; --color-shimmer: #ffffff0d;
   --color-selection: #345580; --color-selection-ink: #f1f2f4;
+  --color-ambient: #94baff4d;
   --shadow-card: none; --shadow-popup: none;
   --font-body: "Wix Madefor Text", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-body); --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -41,5 +42,6 @@
   --color-disabled: #5f6977; --color-disabled-fill: #eceff3;
   --color-backdrop: #131a2680; --color-shadow: #1b2b451a; --color-shimmer: #24364b0d;
   --color-selection: #d0e1fa; --color-selection-ink: #10264c;
+  --color-ambient: #245db533;
   --shadow-card: 0 16px 48px var(--color-shadow); --shadow-popup: 0 8px 24px var(--color-shadow);
 }

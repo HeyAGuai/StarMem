@@ -15,3 +15,9 @@ The existing light/dark control and saved preference stay. Light uses white cont
 ## Layout and States
 
 Content is capped at 1440px. Cards and controls have 8px and 6px corners. On phones the project picker occupies its own row, navigation opens from the menu, filters share a row, and memory status moves below the summary. Dialog headers and actions stay inside the same themed surface; drawer content scrolls between them. Disabled controls have distinct fill, text and cursor states.
+
+Memory summaries wrap through their available width, up to a readable 75ch measure, and grow with their content. Background polling preserves the current records and focus; initial loads and changes of scope use a loading surface. Failed refreshes preserve records only within the same scope; failed scope changes show a retryable error without stale records or an empty-result claim. Project menus align to the entire picker, keep search separate from the scrolling options, and show supporting context below names. Settings use a centered 1200px container with side-by-side team and model sections, stacking below 900px.
+
+## Motion
+
+Slow canvas filaments live in the page gutters, away from reading content. A header control pauses them; a hidden tab suspends them, and reduced motion uses a static drawing. Page changes settle within 220ms and newly loaded records within 180ms. Background updates never replay these entrances. Reduced motion keeps a brief opacity change while removing spatial movement.

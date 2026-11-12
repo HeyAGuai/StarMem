@@ -44,30 +44,33 @@ export function PasswordInput(props: InputHTMLAttributes<HTMLInputElement>) {
       {visible ? <EyeOff size={17} /> : <Eye size={17} />}</button></div>;
 }
 
-export function SelectControl({ label, value, options, onChange, searchable = false, disabled = false }: {
-  label: string; value: string; options: { value: string; label: string }[];
+export function SelectControl({ label, value, options, onChange, prefix, searchable = false, disabled = false }: {
+  label: string; value: string; options: { value: string; label: string; description?: string }[]; prefix?: ReactNode;
   onChange: (value: string) => void; searchable?: boolean; disabled?: boolean;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
   const [retained, setRetained] = useState(false);
-  const [position, setPosition] = useState({ left: 0, top: 0, width: 200 });
+  const [position, setPosition] = useState({ left: 0, top: 0, width: 200, maxHeight: 420 });
   const trigger = useRef<HTMLButtonElement>(null), popup = useRef<HTMLDivElement>(null);
-  const shown = options.filter(option => option.label.toLowerCase().includes(query.toLowerCase()));
+  const shown = options.filter(option => `${option.label} ${option.description || ""}`.toLowerCase().includes(query.toLowerCase()));
   useLayoutEffect(() => {
     if (open) { setRetained(true); return; }
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) { setRetained(false); return; }
     const timer = setTimeout(() => setRetained(false), 120);
     return () => clearTimeout(timer);
   }, [open]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     popup.current?.showPopover();
     const place = () => {
       const rect = trigger.current!.getBoundingClientRect(), height = popup.current!.getBoundingClientRect().height;
-      const width = Math.min(innerWidth - 24, Math.max(rect.width, searchable ? 280 : 180));
+      const width = Math.min(innerWidth - 24, Math.max(rect.width, searchable ? 320 : 180));
+      const below = innerHeight - rect.bottom - 18, above = rect.top - 18;
+      const upwards = height > below && above > below;
       setPosition({ width, left: Math.max(12, Math.min(rect.left, innerWidth - width - 12)),
-        top: rect.bottom + height + 12 > innerHeight ? Math.max(12, rect.top - height - 6) : rect.bottom + 6 });
+        maxHeight: Math.min(420, upwards ? above : below),
+        top: upwards ? Math.max(12, rect.top - height - 6) : rect.bottom + 6 });
     };
     place();
     const dismiss = (event: MouseEvent) => {
@@ -77,6 +80,7 @@ export function SelectControl({ label, value, options, onChange, searchable = fa
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); }
       if (event.key === "Tab") setOpen(false);
       if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        if (event.target instanceof HTMLInputElement && ["Home", "End"].includes(event.key)) return;
         event.preventDefault();
         const items = Array.from(popup.current?.querySelectorAll<HTMLButtonElement>("[role=option]") || []);
         let index = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -87,23 +91,26 @@ export function SelectControl({ label, value, options, onChange, searchable = fa
     };
     document.addEventListener("mousedown", dismiss); document.addEventListener("keydown", key, true);
     document.addEventListener("scroll", place, true); window.addEventListener("resize", place);
+    const observer = new ResizeObserver(place);
+    if (popup.current) observer.observe(popup.current);
     if (searchable) popup.current?.querySelector("input")?.focus();
     else popup.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
     return () => {
       document.removeEventListener("mousedown", dismiss); document.removeEventListener("keydown", key, true);
       document.removeEventListener("scroll", place, true); window.removeEventListener("resize", place);
+      observer.disconnect();
     };
   }, [open, query, searchable]);
   return <div className="select-control"><button type="button" ref={trigger} className="select-trigger" role="combobox"
     aria-label={label} aria-expanded={open} aria-haspopup="listbox" disabled={disabled}
     onClick={() => { setQuery(""); setOpen(!open); }} onKeyDown={e => {
       if (["ArrowDown", "ArrowUp"].includes(e.key)) { e.preventDefault(); setOpen(true); }
-    }}><span>{options.find(option => option.value === value)?.label || label}</span><ChevronDown size={14} /></button>
+    }}>{prefix}<span className="select-value">{options.find(option => option.value === value)?.label || label}</span><ChevronDown size={14} /></button>
     {(open || retained) && <div ref={popup} popover="manual" inert={!open} aria-hidden={!open} className={`select-popup${open ? "" : " select-exit"}`} style={position}>
-      {searchable && <div className="select-search"><Search size={15} /><input aria-label={label} value={query} onChange={e => setQuery(e.target.value)} /></div>}
+      {searchable && <div className="select-search"><Search size={15} /><input aria-label={label} placeholder={t("searchList")} value={query} onChange={e => setQuery(e.target.value)} /></div>}
       <div role="listbox" aria-label={label}>{shown.map(option => <button type="button" role="option" key={option.value}
-        aria-selected={option.value === value} onClick={() => { onChange(option.value); setOpen(false); trigger.current?.focus(); }}>
-        <span>{option.label}</span>{option.value === value && <Check size={15} />}</button>)}
+        aria-label={option.label} aria-description={option.description} aria-selected={option.value === value} onClick={() => { onChange(option.value); setOpen(false); trigger.current?.focus(); }}>
+        <span className="select-option-copy" title={option.description ? `${option.label}\n${option.description}` : option.label}><span>{option.label}</span>{option.description && <small>{option.description}</small>}</span>{option.value === value && <Check size={15} />}</button>)}
         {!shown.length && <p className="select-empty">{t("noMatches")}</p>}</div>
     </div>}
   </div>;
