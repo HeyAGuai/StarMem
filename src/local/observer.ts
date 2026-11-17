@@ -88,12 +88,9 @@ export async function observeSession(store: LocalStore, session: string, call: M
     || previous.messages.reduce((n, m) => n + m.content.length, input.length) > historyCharacters) {
     previous = { ...previous, messages: compactHistory(previous.messages) };
   }
-  let reuseHistory = false;
   store.setMeta(requestKey, String(Date.now()));
   const response = await call(system, input, {
     history: previous.messages, purpose: "observation", repo: context.repo, cacheKey: session,
-    onUsage: usage => { reuseHistory = usage.input_tokens !== null && usage.input_tokens > 0
-      && usage.cached_tokens !== null && usage.cached_tokens >= usage.input_tokens / 2; },
   });
   const parsed = parseAgentXml(response);
   if (!parsed.valid) throw new AppError("model_invalid_output");
@@ -118,10 +115,7 @@ export async function observeSession(store: LocalStore, session: string, call: M
   const batch = createHash("sha256").update(events.map(e => e.id).join(":")).digest("hex");
   const safeResponse = redactCapture(response);
   const messages: ModelMessage[] = [...previous.messages, { role: "user", content: input }, { role: "assistant", content: safeResponse.text }];
-  // A fresh compact prefix needs one warm request before its reuse can be measured.
-  const warming = previous.messages.length === 2 && previous.messages[0]?.content === compactContext;
-  const history = (!reuseHistory && previous.messages.length > 0 && !warming)
-    || messages.reduce((n, m) => n + m.content.length, 0) > historyCharacters ? compactHistory(messages) : messages;
+  const history = messages.reduce((n, m) => n + m.content.length, 0) > historyCharacters ? compactHistory(messages) : messages;
   return store.db.transaction(() => {
     const saved = contents.map((c, i) => store.add(c, {
       ...context, cwd: last.cwd, agent: last.agent, session_id: session,
