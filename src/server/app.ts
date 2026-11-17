@@ -153,6 +153,7 @@ export function createTeamApp(db: Sql) {
   app.get("/api/projects", async c => {
     const user = await authenticate(c, db, true);
     const projects = await db.query(`SELECT p.*,pm.role AS member_role,pm.joined_at,
+      GREATEST(p.created_at, COALESCE((SELECT max(a.created_at) FROM audit a WHERE a.project_id=p.id), p.created_at)) AS updated_at,
       (SELECT count(*)::int FROM memories m WHERE m.project_id=p.id) AS memory_count,
       (SELECT count(*)::int FROM project_members m WHERE m.project_id=p.id) AS member_count,
       (SELECT count(*)::int FROM repositories r WHERE r.project_id=p.id) AS repo_count

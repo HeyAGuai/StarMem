@@ -75,7 +75,7 @@ bun run dev:team
 
 ```json
 {
-  "team_url": "https://cms.starai.chat/starmem/",
+  "team_url": "https://starmem.example.com/starmem/",
   "device_key": "YOUR_DEVICE_KEY_HERE"
 }
 ```
@@ -172,20 +172,19 @@ hook 支持 `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Stop`。
 
 ## 生产部署
 
-线上地址：`https://cms.starai.chat/starmem/`。2026年11月17日改为东京服务器上复用 CMS 域名的 Nginx 路径入口，
-保留原有账号、项目与记忆。部署结果、初始化与更新步骤见[部署记录](docs/DEPLOYMENT.md)。
-客户端的团队服务地址也填写上述完整地址。
+示例地址：`https://starmem.example.com/starmem/`。部署可使用独立域名，也可在现有 HTTPS 站点下使用 `/starmem/` 路径。
+初始化与更新步骤见[部署记录](docs/DEPLOYMENT.md)。客户端的团队服务地址填写实际的完整 HTTPS 地址。
 
-当前服务器保留 Caddy 管理 HTTPS 及已有 CMS 站点，由内部 Nginx 将 `/starmem/` 转发到应用。
+路径模式由外部 HTTPS 入口将 `/starmem/` 转发到内部 Nginx，再由 Nginx 剥离路径前缀并转发到应用。
 更新时使用 `compose.yaml` 和 `deploy/compose.path.yaml`，只更新应用及 Nginx；
-不要覆盖线上 `deploy/Caddyfile`，也不要重建承载 CMS 的 Caddy 容器。
-以下为最初独立域名模式的部署步骤；当前路径模式以部署记录为准。
+不要覆盖服务器上已生效的 Caddy 配置，也不要重建承载其他站点的 Caddy 容器。
+以下为独立域名模式的部署步骤；路径模式以部署记录为准。
 
 1. 为域名配置服务器 DNS，开放80/443，安装 Docker Compose。
 2. 按 `.env.example` 在服务器创建受保护的 `.env`，填写随机数据库密码及初始化凭证。
    数据库密码请使用至少32位字母数字随机值，避免 URL 保留字符。
 3. 运行 `docker compose up -d --build`。
-4. 打开 `https://agent.starai.chat`，在「设置管理员账号」页填写管理员信息、团队名称及初始化凭证。
+4. 打开 `https://starmem.example.com`，在「设置管理员账号」页填写管理员信息、团队名称及初始化凭证。
 5. 创建完成后关闭/轮换初始化凭证；接口也会拒绝再次初始化。
 6. 完成一次备份恢复演练，再开放团队使用。
 

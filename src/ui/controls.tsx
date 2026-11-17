@@ -44,9 +44,9 @@ export function PasswordInput(props: InputHTMLAttributes<HTMLInputElement>) {
       {visible ? <EyeOff size={17} /> : <Eye size={17} />}</button></div>;
 }
 
-export function SelectControl({ label, value, options, onChange, prefix, searchable = false, disabled = false }: {
+export function SelectControl({ label, value, options, onChange, prefix, name, searchable = false, disabled = false }: {
   label: string; value: string; options: { value: string; label: string; description?: string }[]; prefix?: ReactNode;
-  onChange: (value: string) => void; searchable?: boolean; disabled?: boolean;
+  onChange: (value: string) => void; name?: string; searchable?: boolean; disabled?: boolean;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false), [query, setQuery] = useState("");
@@ -101,7 +101,7 @@ export function SelectControl({ label, value, options, onChange, prefix, searcha
       observer.disconnect();
     };
   }, [open, query, searchable]);
-  return <div className="select-control"><button type="button" ref={trigger} className="select-trigger" role="combobox"
+  return <div className="select-control">{name && <input type="hidden" name={name} value={value} disabled={disabled} />}<button type="button" ref={trigger} className="select-trigger" role="combobox"
     aria-label={label} aria-expanded={open} aria-haspopup="listbox" disabled={disabled}
     onClick={() => { setQuery(""); setOpen(!open); }} onKeyDown={e => {
       if (["ArrowDown", "ArrowUp"].includes(e.key)) { e.preventDefault(); setOpen(true); }

@@ -1,28 +1,28 @@
 {
-    default_sni 43.153.167.228
+    default_sni 203.0.113.10
 }
 
-agent.starai.chat {
-    redir https://cms.starai.chat/starmem{uri} 308
+legacy.example.com {
+    redir https://starmem.example.com/starmem{uri} 308
 }
 
-cms.starai.chat {
+starmem.example.com {
     encode zstd gzip
     @starmem path /starmem /starmem/*
     handle @starmem {
         reverse_proxy nginx:8080
     }
     handle {
-        reverse_proxy halo-cms-app-1:8090
+        reverse_proxy existing-site:8090
     }
 }
 
-https://43.153.167.228 {
+https://203.0.113.10 {
     tls {
         issuer acme {
             dir https://acme-v02.api.letsencrypt.org/directory
             profile shortlived
         }
     }
-    redir https://cms.starai.chat{uri} 308
+    redir https://starmem.example.com{uri} 308
 }

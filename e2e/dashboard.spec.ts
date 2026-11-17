@@ -8,6 +8,16 @@ const localUrl = "http://127.0.0.1:37820";
 const output = join(import.meta.dirname, "../output/acceptance");
 const password = `A1!${randomBytes(24).toString("base64url")}`;
 
+async function navigate(page: Page, name: string) {
+  const nav = page.getByRole("navigation", { name: "概览", exact: true });
+  await expect(nav).toBeVisible();
+  const destination = nav.getByRole("button", { name, exact: true });
+  if (!(await destination.isVisible()) && await page.locator(".team-navigation").isVisible()) {
+    await nav.getByRole("button", { name: ["冲突检测", "任务与风险", "Git 集成"].includes(name) ? "协作与集成" : "管理", exact: true }).click();
+  }
+  await destination.click();
+}
+
 async function switchLanguage(page: Page, locale: "zh-CN" | "en-US") {
   await page.locator(".language").getByRole("combobox").click();
   await page.getByRole("option", { name: locale === "zh-CN" ? "简体中文" : "English", exact: true }).click();
@@ -76,20 +86,22 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
     for (const label of ["项目协作", "项目管理", "团队管理"]) {
       await expect(page.getByRole("navigation").getByText(label, { exact: true })).toBeHidden();
     }
+    await page.locator(".team-navigation").getByRole("button", { name: "协作与集成", exact: true }).click();
     await expect(page.getByRole("navigation").getByRole("button", { name: "冲突检测", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole("navigation").getByRole("button", { name: "成员", exact: true }).click();
+  await navigate(page, "成员");
   await expect(page.getByRole("cell", { name: "test-admin@example.test", exact: true })).toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "项目", exact: true }).click();
+  await navigate(page, "项目");
   await page.getByRole("button", { name: "新建项目", exact: true }).first().click();
   await page.getByRole("dialog").getByLabel("名称", { exact: true }).fill("星记验收项目");
   await page.getByRole("dialog").getByLabel("描述").fill("浏览器验收数据，位于隔离测试环境");
   await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
-  await expect(page.getByRole("cell", { name: "星记验收项目", exact: false })).toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "仓库", exact: true }).click();
+  await expect(page.locator(".project-row-title").getByText("星记验收项目", { exact: true })).toBeVisible();
+  await navigate(page, "仓库");
   await page.locator(".heading-actions").getByRole("button", { name: "添加仓库", exact: true }).click();
   await page.getByRole("dialog").getByLabel("仓库", { exact: true }).fill("git@github.com:starmem-fixture/app.git");
   await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
@@ -111,7 +123,7 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await expect(page.getByRole("heading", { name: "项目", exact: true })).toBeVisible();
   await page.goForward();
   await expect(page.getByText("github.com/starmem-fixture/app", { exact: true })).toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "设备与集成", exact: true }).click();
+  await navigate(page, "设备与集成");
   await page.getByRole("button", { name: "签发集成密钥", exact: true }).click();
   await page.getByRole("dialog").getByLabel("设备名称").fill("浏览器验收设备");
   await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
@@ -126,7 +138,7 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
         repo: "github.com/starmem-fixture/app", branch: "main", commit: "", agent: "codex", created_at: Date.now(), policy_version: 1 },
     ] } });
   expect(upload.status()).toBe(200);
-  await page.getByRole("navigation").getByRole("button", { name: "项目记忆", exact: true }).click();
+  await navigate(page, "项目记忆");
   await expect(page.getByRole("heading", { name: "项目隔离由服务端统一校验" })).toBeVisible();
   await expect(page.locator(".memory-row").first().locator(".status")).toHaveText("已共享");
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -162,12 +174,12 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
     expect((await group.boundingBox())!.y + (await group.boundingBox())!.height).toBeLessThanOrEqual((await button.boundingBox())!.y);
   }
   await page.screenshot({ path: join(output, "team-mobile-navigation-zh.png"), animations: "disabled", fullPage: true });
-  await page.getByRole("navigation").getByRole("button", { name: "成员", exact: true }).click();
+  await navigate(page, "成员");
   await expect(page.getByRole("heading", { name: "成员", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.getByRole("navigation").getByRole("button", { name: "审计记录", exact: true }).click();
+  await navigate(page, "审计记录");
   await expect(page.getByRole("cell", { name: "共享记忆", exact: true }).first()).toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "项目记忆", exact: true }).click();
+  await navigate(page, "项目记忆");
   await page.getByRole("heading", { name: "模型失败后的持久化重试" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "撤回", exact: true }).click();
@@ -226,7 +238,7 @@ test("local dashboard, private note, queue, settings and locale persistence", as
   await expect(page.getByRole("dialog")).not.toBeVisible();
   await expect(page.getByRole("button", { name: "登录团队", exact: true })).toBeVisible();
   await page.unroute("**/api/local/team/projects");
-  await page.getByRole("navigation").getByRole("button", { name: "本机私有", exact: true }).click();
+  await navigate(page, "本机私有");
   await expect(page.getByRole("heading", { name: "浏览器新增的本机记忆", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "登录团队", exact: true }).first().click();
   await page.getByRole("dialog").getByLabel("团队服务地址", { exact: true }).fill(teamUrl);
@@ -245,17 +257,17 @@ test("local dashboard, private note, queue, settings and locale persistence", as
   await page.unroute("**/api/local/team/projects");
   await page.getByRole("alert").getByRole("button", { name: "重试", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目隔离由服务端统一校验", exact: true })).toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "上传队列", exact: true }).click();
+  await navigate(page, "上传队列");
   await expect(page.getByRole("heading", { name: "上传队列", exact: true })).toBeVisible();
   await expect(page.getByText("本机记忆范围", { exact: true })).toBeVisible();
   await expect(page.getByText("队列中的内容仍保存在本机", { exact: false })).toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
+  await navigate(page, "设置");
   await expect(page.getByLabel("团队服务地址")).toBeVisible();
   await expect(page.locator("input[name=device_key]")).toHaveCount(0);
   const connected = await (await page.request.get(`${localUrl}/api/local/state`)).json();
   expect(connected.sync_connected).toBe(true);
   expect(connected.account.email === "test-admin@example.test").toBe(true);
-  await expect(page.getByLabel("模型来源")).toHaveValue("auto");
+  await expect(page.getByRole("combobox", { name: "模型来源", exact: true })).toHaveText("本机服务 API");
   await expect(page.getByText("网络代理")).toHaveCount(0);
   await page.getByRole("tab", { name: "用量与缓存", exact: true }).click();
   await expect(page.locator(".usage-panel table").first().getByRole("row").filter({ hasText: "摘要生成" }).getByRole("cell", { name: "1,024", exact: true })).toBeVisible();
@@ -268,14 +280,14 @@ test("local dashboard, private note, queue, settings and locale persistence", as
   await switchLanguage(page, "zh-CN");
   await page.reload();
   await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "本机私有", exact: true }).click();
+  await navigate(page, "本机私有");
   await expect(page.locator(".memory-row")).toHaveCount(3);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("navigation")).not.toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: join(output, "local-mobile-zh.png"), fullPage: true });
   await page.getByRole("button", { name: "概览", exact: true }).click();
-  await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
+  await navigate(page, "设置");
   await expect(page.getByRole("navigation")).not.toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: join(output, "local-settings-mobile-zh.png"), fullPage: true });
@@ -419,7 +431,7 @@ test("production interactions persist task edits, retain failed input, guard nav
   await page.getByLabel("邮箱", { exact: true }).fill("test-admin@example.test");
   await page.getByLabel("密码", { exact: true }).fill(password);
   await page.getByRole("button", { name: "登录", exact: true }).click();
-  await page.getByRole("navigation").getByRole("button", { name: "任务与风险", exact: true }).click();
+  await navigate(page, "任务与风险");
   await page.getByRole("button", { name: "新建任务/风险", exact: true }).click();
   await page.getByRole("dialog").getByLabel("标题", { exact: true }).fill("正式交互验收任务");
   await page.getByRole("dialog").getByLabel("截止日期", { exact: true }).fill("2026-11-12");
@@ -446,27 +458,27 @@ test("production interactions persist task edits, retain failed input, guard nav
   await page.reload();
   const task = page.getByRole("row").filter({ hasText: "正式交互验收任务" });
   await expect(task).toContainText("进行中"); await expect(task).toContainText("2026-11-12");
-  await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
+  await navigate(page, "设置");
   await page.getByLabel("名称", { exact: true }).fill("未保存的项目名称");
-  await page.getByRole("navigation").getByRole("button", { name: "仓库", exact: true }).click();
+  await navigate(page, "仓库");
   await expect(page.getByRole("heading", { name: "有未保存的更改", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "继续编辑", exact: true }).click();
   await expect(page.getByLabel("名称", { exact: true })).toHaveValue("未保存的项目名称");
-  await page.getByRole("navigation").getByRole("button", { name: "仓库", exact: true }).click();
+  await navigate(page, "仓库");
   await page.getByRole("button", { name: "放弃更改", exact: true }).click();
   await expect(page.getByRole("heading", { name: "仓库", exact: true })).toBeVisible();
   await page.screenshot({ path: join(output, "production-team-dark.png"), fullPage: true });
-  await page.getByRole("navigation").getByRole("button", { name: "任务与风险", exact: true }).click();
+  await navigate(page, "任务与风险");
   await page.getByRole("row").filter({ hasText: "正式交互验收任务" }).getByRole("button", { name: "移除", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
   await expect(page.getByRole("button", { name: "正式交互验收任务", exact: true })).toHaveCount(0);
 
-  await page.getByRole("navigation").getByRole("button", { name: "项目", exact: true }).click();
+  await navigate(page, "项目");
   await page.getByRole("button", { name: "新建项目", exact: true }).first().click();
   await page.getByRole("dialog").getByLabel("名称", { exact: true }).fill("筛选隔离项目");
   await page.getByRole("dialog").getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "项目记忆", exact: true }).click();
+  await navigate(page, "项目记忆");
   await choose("类型", "功能");
   await choose("有效性", "待复核");
   await page.getByRole("tab", { name: "待复核", exact: true }).click();
@@ -475,7 +487,7 @@ test("production interactions persist task edits, retain failed input, guard nav
   await expect(page.getByRole("combobox", { name: "有效性", exact: true })).toContainText("全部状态");
   await expect(page.getByRole("tab", { name: "全部", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("heading", { name: "项目隔离由服务端统一校验", exact: true })).toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
+  await navigate(page, "设置");
   await page.getByLabel("名称", { exact: true }).fill("退出前未保存");
   await page.getByRole("button", { name: "退出登录", exact: true }).click();
   await expect(page.getByRole("heading", { name: "有未保存的更改", exact: true })).toBeVisible();
@@ -506,7 +518,7 @@ test("production interactions persist task edits, retain failed input, guard nav
   await expect(page.getByRole("heading", { name: "暂无记忆", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "清除筛选", exact: true }).click();
   await expect(page.getByRole("heading", { name: "失败保留输入验收", exact: true })).toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
+  await navigate(page, "设置");
   await page.getByRole("tab", { name: "用量与缓存", exact: true }).click();
   await choose("统计周期", "今天");
   await choose("类型", "共享判定");
@@ -530,23 +542,27 @@ test("production interactions persist task edits, retain failed input, guard nav
 });
 
 test("local configuration retains drafts across panels and retries, then reads saved settings", async ({ page }) => {
+  const choose = async (name: string, label: string) => {
+    await page.getByRole("combobox", { name, exact: true }).click();
+    await page.getByRole("option", { name: label, exact: true }).click();
+  };
   await page.goto(`${localUrl}/#settings`);
   await expect(page.getByLabel("模型来源")).toBeVisible();
   const originalConfig = (await (await page.request.get(`${localUrl}/api/local/state`)).json()).config;
-  await page.getByLabel("模型来源").selectOption("api");
+  await choose("模型来源", "自定义 API");
   await page.getByLabel("模型接口地址").fill("http://127.0.0.1:9/v1");
   await page.getByLabel("模型名称").fill("draft-model");
-  await page.getByLabel("接口类型", { exact: true }).selectOption("responses");
-  await page.getByLabel("推理强度").selectOption("high");
+  await choose("接口类型", "Responses");
+  await choose("推理强度", "高");
   const key = randomBytes(20).toString("hex");
   await page.getByLabel("模型密钥", { exact: true }).fill(key);
   const modelField = page.locator("label").filter({ has: page.locator("input[name=model_key]") });
   await modelField.getByRole("button", { name: "显示密码", exact: true }).click();
   expect(await page.getByLabel("模型密钥", { exact: true }).getAttribute("type")).toBe("text");
   await modelField.getByRole("button", { name: "隐藏密码", exact: true }).click();
-  await page.getByLabel("模型来源").selectOption("auto");
+  await choose("模型来源", "本机服务 API");
   await expect(page.getByLabel("模型名称")).not.toBeVisible();
-  await page.getByLabel("模型来源").selectOption("api");
+  await choose("模型来源", "自定义 API");
   await expect(page.getByLabel("模型名称")).toHaveValue("draft-model");
   expect(await page.getByLabel("模型密钥", { exact: true }).inputValue() === key).toBe(true);
   await page.getByRole("tab", { name: "用量与缓存", exact: true }).click();
@@ -591,17 +607,17 @@ test("local configuration retains drafts across panels and retries, then reads s
   await expect(page.getByText("已保存", { exact: true })).toBeVisible();
   expect(await page.getByLabel("模型密钥", { exact: true }).inputValue() === "").toBe(true);
   await page.reload();
-  await expect(page.getByLabel("模型来源")).toHaveValue("api");
+  await expect(page.getByRole("combobox", { name: "模型来源", exact: true })).toHaveText(/自定义 API/);
   await expect(page.getByLabel("模型名称")).toHaveValue("draft-model");
-  await expect(page.getByLabel("接口类型", { exact: true })).toHaveValue("responses");
-  await expect(page.getByLabel("推理强度")).toHaveValue("high");
+  await expect(page.getByRole("combobox", { name: "接口类型", exact: true })).toHaveText(/Responses/);
+  await expect(page.getByRole("combobox", { name: "推理强度", exact: true })).toHaveText(/高/);
   // Auto mode must save even when hidden API fields contain invalid drafts.
   await page.getByLabel("模型名称").fill("");
-  await page.getByLabel("模型来源").selectOption("auto");
+  await choose("模型来源", "本机服务 API");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByText("已保存", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel("模型来源")).toHaveValue("auto");
+  await expect(page.getByRole("combobox", { name: "模型来源", exact: true })).toHaveText(/本机服务 API/);
   testFailure = "";
   await page.getByRole("button", { name: "测试连接", exact: true }).click();
   await expect(page.getByText("连接成功 · 123 ms", { exact: true })).toBeVisible();
@@ -658,14 +674,14 @@ test("team account filters, destructive retries and slow request cancellation us
   await page.getByLabel("邮箱", { exact: true }).fill("test-admin@example.test");
   await page.getByLabel("密码", { exact: true }).fill(password);
   await page.getByRole("button", { name: "登录", exact: true }).click();
-  await page.getByRole("navigation").getByRole("button", { name: "项目", exact: true }).click();
+  await navigate(page, "项目");
   await expect(page.getByRole("heading", { name: "项目", exact: true })).toBeVisible();
-  await expect(page.getByRole("cell", { name: "星记验收项目", exact: false })).toBeVisible();
-  await page.getByLabel("搜索当前列表").fill("不存在的项目");
+  await expect(page.locator(".project-row-title").getByText("星记验收项目", { exact: true })).toBeVisible();
+  await page.getByLabel("搜索项目名称或描述").fill("不存在的项目");
   await expect(page.getByRole("heading", { name: "没有符合条件的记录", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "清除筛选", exact: true }).click();
-  await expect(page.getByRole("cell", { name: "星记验收项目", exact: false })).toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "成员", exact: true }).click();
+  await expect(page.locator(".project-row-title").getByText("星记验收项目", { exact: true })).toBeVisible();
+  await navigate(page, "成员");
   await expect(page.getByRole("heading", { name: "成员", exact: true })).toBeVisible();
   await expect(page.locator(".accounts-section")).toBeVisible();
   await page.getByLabel("搜索当前列表").fill("不存在的成员");
@@ -813,7 +829,7 @@ test("a project-assigned member signs into both clients without handling a devic
   const state = await (await page.request.get(`${localUrl}/api/local/state`)).json();
   expect(state.sync_connected).toBe(true);
   expect(state.account.id === account.id).toBe(true);
-  await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
+  await navigate(page, "设置");
   await expect(page.getByText("account-client@example.test", { exact: false }).first()).toBeVisible();
   await expect(page.locator("input[name=device_key]")).toHaveCount(0);
   await page.getByRole("button", { name: "退出登录", exact: true }).click();
@@ -828,7 +844,7 @@ test("account CRUD and live permission changes update two signed-in clients with
   await page.getByLabel("邮箱", { exact: true }).fill("test-admin@example.test");
   await page.getByLabel("密码", { exact: true }).fill(password);
   await page.getByRole("button", { name: "登录", exact: true }).click();
-  await page.getByRole("navigation").getByRole("button", { name: "成员", exact: true }).click();
+  await navigate(page, "成员");
   await page.getByRole("button", { name: "创建账号", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("名称", { exact: true }).fill("实时权限成员");
@@ -936,7 +952,7 @@ test("manual sharing previews redaction, retains failed drafts and confirms a re
   await dialog.getByLabel("密码", { exact: true }).fill(password);
   await dialog.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page.getByRole("heading", { name: "共享记忆", exact: true })).toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "本机私有", exact: true }).click();
+  await navigate(page, "本机私有");
   await page.getByRole("button", { name: "新增记忆", exact: true }).click();
   await dialog.getByLabel("标题", { exact: true }).fill("手动共享交互验收");
   await dialog.getByLabel("摘要", { exact: true }).fill("保留回滚版本与项目授权校验。");
@@ -1026,7 +1042,7 @@ test("manual preview loses sharing access immediately after project removal or a
   await dialog.getByLabel("密码", { exact: true }).fill(password);
   await dialog.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page.getByRole("heading", { name: "共享记忆", exact: true })).toBeVisible();
-  await page.getByRole("navigation").getByRole("button", { name: "本机私有", exact: true }).click();
+  await navigate(page, "本机私有");
   await page.getByRole("button", { name: "新增记忆", exact: true }).click();
   await dialog.getByLabel("标题", { exact: true }).fill("待授权确认的共享草稿");
   await dialog.getByLabel("摘要", { exact: true }).fill("项目权限变化后应保留草稿并阻止上传。");

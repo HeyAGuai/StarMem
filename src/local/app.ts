@@ -33,7 +33,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     return runtime;
   }
   async function processQueue() {
-    if (processing) return;
+    if (processing) return { already_running: true, ...store.queueStatus() };
     processing = true;
     try {
       const { modelScope, config, team, model, engine } = services();
@@ -60,6 +60,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
       }
       if (config.connected_at && teamKey(dir)) await engine.tick();
       store.setMeta("last_processed_at", String(Date.now()));
+      return { already_running: false, ...store.queueStatus() };
     } finally { processing = false; }
   }
   app.use("*", securityHeaders);
@@ -179,10 +180,7 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     void processQueue();
     return c.json({ ok: true });
   });
-  app.post("/api/local/process", async c => {
-    void processQueue();
-    return c.json({ ok: true });
-  });
+  app.post("/api/local/process", async c => c.json({ ok: true, ...(await processQueue()) }));
   app.post("/api/local/memories/:id/retry", c => {
     const memory = store.get(z.uuid().parse(c.req.param("id")));
     if (!memory) throw new AppError("not_found", 404);

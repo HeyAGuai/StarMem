@@ -2,23 +2,23 @@
 
 ## 当前部署：2026年11月17日
 
-- 入口：`https://cms.starai.chat/starmem/`，客户端填写同一完整地址。
-- 服务器仍为 `43.153.167.228`，SSH 别名 `tencent-tokyo-sub2api`，目录 `/opt/starmem`。
-- Caddy 保留80/443及 CMS 根路径，将 `cms.starai.chat` 下的 `/starmem` 和 `/starmem/*` 转发到内部 Nginx；Nginx 剥离路径前缀后转发到 `app:37721`。
+- 入口：`https://starmem.example.com/starmem/`，客户端填写同一完整地址。
+- 示例服务器：`203.0.113.10`，SSH 别名 `starmem-server`，目录 `/opt/starmem`。
+- Caddy 保留80/443及站点根路径，将 `/starmem` 和 `/starmem/*` 转发到内部 Nginx；Nginx 剥离路径前缀后转发到 `app:37721`。
 - `deploy/compose.path.yaml` 增加 Nginx，`deploy/nginx.conf` 定义路径；应用、Nginx和数据库均不发布宿主机端口。
-- `STARMEM_PUBLIC_URL=https://cms.starai.chat/starmem/`，浏览器资源、API、事件流和教程下载保留路径，登录 Cookie 限定为 `/starmem/`。
-- 当前线上 Caddy 配置对应 `deploy/Caddyfile.tokyo`。旧域名和 IP 入口跳转到 CMS 域名路径；IP 跳转入口保留 Let's Encrypt 的 `shortlived` 证书配置及 `default_sni`。
+- `STARMEM_PUBLIC_URL=https://starmem.example.com/starmem/`，浏览器资源、API、事件流和教程下载保留路径，登录 Cookie 限定为 `/starmem/`。
+- 路径模式的 Caddy 示例见 `deploy/Caddyfile.tokyo`。旧入口可跳转到正式 HTTPS 路径；IP 跳转入口保留证书配置及 `default_sni`。
 - 发布基于 `f2d68e6` 加本次未提交修改，镜像为 `starmem:20261117-ui`。`DEPLOYED_COMMIT` 仍表示原 Git 提交；增量发布记录及包哈希分别见服务器 `DEPLOYED_RELEASE`、`DEPLOYED_SOURCE_SHA256`，最终入口配置哈希见 `DEPLOYED_CONFIG_SHA256`。
 - 同日修正语言菜单、记忆摘要宽度和浏览器图标，并同步本机插件的源码与构建资源。本机数据仍在 `~/.starmem`，账号及模型配置不变。
 
 部署前应用容器已停止，数据库仍运行。新版本恢复应用，并保留1个账号、3个项目和161条记忆。
 备份 `starmem-20261117T014802Z.dump` 已恢复到独立临时数据库验证，包含上述数据和177条审计；
-演练结束自动删除临时数据库，未覆盖线上数据库。按用户要求，发布验收后清理部署回滚副本、
+演练结束自动删除临时数据库，未覆盖线上数据库。发布验收后可清理部署回滚副本、
 旧镜像、上传包和临时发布目录；`/opt/starmem/backups` 中的日常数据库备份继续保留。
 
 验证：162项单元/集成测试、22条浏览器流程、类型检查和构建通过。
 隔离路径环境验证初始化、刷新保持登录、实时事件及教程下载；公网验证 HTTPS 证书、路径跳转、
-健康检查、静态资源、未登录权限和 CMS。未使用真实管理员密码验证生产登录。
+健康检查、静态资源、未登录权限和站点根路径。未使用真实管理员密码验证生产登录。
 
 ### 路径模式更新
 
@@ -30,22 +30,22 @@ sudo docker compose exec -T backup sh /usr/local/bin/starmem-backup once
 sudo docker compose -f compose.yaml -f deploy/compose.path.yaml build app
 sudo docker compose -f compose.yaml -f deploy/compose.path.yaml up -d --no-build --wait --wait-timeout 120 app
 sudo docker compose -f compose.yaml -f deploy/compose.path.yaml up -d --no-build --force-recreate --wait --wait-timeout 120 nginx
-curl --fail https://cms.starai.chat/starmem/health
-curl --fail --output /dev/null https://cms.starai.chat/
+curl --fail https://starmem.example.com/starmem/health
+curl --fail --output /dev/null https://starmem.example.com/
 ```
 
 重新创建 Nginx 可确保它解析到新应用容器地址。仅在入口配置有变化时验证并热加载 Caddy，
-保留其 `halo_cms` 网络连接；不要直接以仓库原始 `deploy/Caddyfile` 覆盖线上文件。
-Caddy 的 `/data` 证书卷必须持久保存，用于自动续期。部署回滚副本已按要求清理；
+保留其外部站点网络连接；不要直接以仓库原始 `deploy/Caddyfile` 覆盖线上文件。
+Caddy 的 `/data` 证书卷必须持久保存，用于自动续期。
 后续更新如需保留回滚版本，应在发布前另行准备。恢复 Caddy 配置时同样使用热加载。
 
 ## 历史：2026年11月5日独立域名部署
 
 部署日期：2026年11月5日（Asia/Shanghai）。
 
-- GitHub：`https://github.com/shibiao97/StarMem`，私有仓库，分支 `main`。
-- 网站：`https://agent.starai.chat`。
-- 服务器：`43.153.167.228`，SSH 别名 `tencent-tokyo-sub2api`，部署目录 `/opt/starmem`。
+- GitHub：`https://github.com/YOUR_ORG/StarMem`，替换为实际仓库地址，分支 `main`。
+- 网站：`https://starmem.example.com`，替换为实际 HTTPS 地址。
+- 服务器：`203.0.113.10`，SSH 别名 `starmem-server`，部署目录 `/opt/starmem`。以上均为示例。
 - 初始应用实现提交：`88f3644cdaa51af373981cbcfa1f984cc9fa5506`。
   当前完整发布提交保存在服务器 `DEPLOYED_COMMIT`，包含后续界面修正。
 - Bun 1.4.4、PostgreSQL 17、Caddy 2；Docker Compose 项目名为 `starmem`。
@@ -84,19 +84,13 @@ Caddy 的 `/data` 证书卷必须持久保存，用于自动续期。部署回�
 点击「继续」，再填写团队名称和初始化凭证。按钮为「创建管理员账号」。
 没有预置或公开的管理员账号。
 
-初始化凭证存放在服务器：
+初始化凭证存放在服务器受保护文件中，例如：
 
 ```text
 /opt/starmem/.starmem/deployment/setup-token.txt
 ```
 
-当前工作目录也有一份权限为0600的本机副本：
-
-```text
-.starmem/deployment/setup-token.txt
-```
-
-凭证不进入 Git、镜像、文档正文或日志。「初始化凭证」填写上述文件中保存的部署令牌，
+凭证不进入 Git、镜像、文档正文或日志。「初始化凭证」填写部署时生成的令牌，
 管理员密码由管理员另行设置。完成首次创建后，服务端拒绝再次初始化。
 之后按 README 创建项目、仓库、成员及设备密钥。
 
@@ -130,11 +124,11 @@ Caddy 的 `/data` 证书卷必须持久保存，用于自动续期。部署回�
 
 ```sh
 git push origin main
-git archive HEAD | ssh tencent-tokyo-sub2api 'tar -xf - -C /opt/starmem'
-git rev-parse HEAD | ssh tencent-tokyo-sub2api 'tee /opt/starmem/DEPLOYED_COMMIT >/dev/null'
-ssh tencent-tokyo-sub2api \
+git archive HEAD | ssh starmem-server 'tar -xf - -C /opt/starmem'
+git rev-parse HEAD | ssh starmem-server 'tee /opt/starmem/DEPLOYED_COMMIT >/dev/null'
+ssh starmem-server \
   'cd /opt/starmem && sudo docker compose build app && sudo docker compose up -d --wait --wait-timeout 90'
-curl --fail https://agent.starai.chat/health
+curl --fail https://starmem.example.com/health
 ```
 
 保留服务器 `.env`、`.starmem`、`backups` 和数据库卷。

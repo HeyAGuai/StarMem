@@ -8,18 +8,20 @@
   --container: 1440px; --gutter: 40px; --gap-columns: 24px; --section-gap-s: 64px; --section-gap: 96px; --section-gap-l: 120px;
   --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
   --color-paper: #17181a; --color-paper-2: #1e2023; --color-paper-3: #292c30;
-  --color-ink: #f1f2f4; --color-ink-2: #d1d5dc; --color-muted: #b0b6c0;
-  --color-rule: #3c4149; --color-control-line: #717985;
+  --color-ink: #f1f2f4; --color-ink-2: #d1d5dc; --color-muted: #b0bdb6;
+  --color-rule: #3c4942; --color-control-line: #717f76;
   --color-hover: #252a31; --color-pressed: #303741;
-  --color-accent: #94baff; --color-accent-ink: #10264c; --color-accent-hi: #b2ceff;
-  --color-accent-deep: #94baff; --color-accent-soft: #233750; --color-focus: #a8c7ff;
+  --color-accent: #83ceb4; --color-accent-ink: #142e24; --color-accent-hi: #a8e5ce;
+  --color-accent-deep: #83ceb4; --color-accent-soft: #263e34; --color-focus: #83ceb4;
+  --color-action: #83ceb4; --color-action-hover: #a8e5ce; --color-action-ink: #142e24;
   --color-success: #8cddba; --color-success-soft: #20392e;
   --color-warning: #f2ce85; --color-warning-soft: #3c321f;
   --color-error: #ffb4ab; --color-error-soft: #452b2b; --color-error-line: #a96e68;
   --color-disabled: #a2a8b2; --color-disabled-fill: #2c2f34;
   --color-backdrop: #07090bb3; --color-shadow: #00000038; --color-shimmer: #ffffff0d;
-  --color-selection: #345580; --color-selection-ink: #f1f2f4;
-  --color-ambient: #94baff4d;
+  --color-selection: #345f4d; --color-selection-ink: #f1f2f4;
+  --color-ambient: #83ceb433;
+  --workbench-background: linear-gradient(120deg, #191f1b, #1e2023 70%, #1b2225);
   --shadow-card: none; --shadow-popup: none;
   --font-body: "Wix Madefor Text", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-body); --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
@@ -30,18 +32,20 @@
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --color-paper: #ffffff; --color-paper-2: #f5f6f8; --color-paper-3: #eceff3;
-  --color-ink: #20262f; --color-ink-2: #465160; --color-muted: #5c6878;
-  --color-rule: #d9dee5; --color-control-line: #8490a0;
-  --color-hover: #f0f4f9; --color-pressed: #e4ebf4;
-  --color-accent: #245db5; --color-accent-ink: #ffffff; --color-accent-hi: #194a94;
-  --color-accent-deep: #245db5; --color-accent-soft: #eaf1fc; --color-focus: #245db5;
+  --color-paper: #ffffff; --color-paper-2: #f4f8f6; --color-paper-3: #eaf0ec;
+  --color-ink: #22312f; --color-ink-2: #465b53; --color-muted: #60716b;
+  --color-rule: #d9e3df; --color-control-line: #b4c5bd;
+  --color-hover: #edf4ef; --color-pressed: #e3eee8;
+  --color-accent: #287b69; --color-accent-ink: #ffffff; --color-accent-hi: #206452;
+  --color-accent-deep: #287b69; --color-accent-soft: #e3f2ea; --color-focus: #287b69;
+  --color-action: #263d35; --color-action-hover: #345447; --color-action-ink: #ffffff;
   --color-success: #176442; --color-success-soft: #e7f3ec;
   --color-warning: #785514; --color-warning-soft: #fcf2dc;
   --color-error: #a5322b; --color-error-soft: #fceceb; --color-error-line: #c87771;
   --color-disabled: #5f6977; --color-disabled-fill: #eceff3;
   --color-backdrop: #131a2680; --color-shadow: #1b2b451a; --color-shimmer: #24364b0d;
-  --color-selection: #d0e1fa; --color-selection-ink: #10264c;
-  --color-ambient: #245db533;
+  --color-selection: #d1e9de; --color-selection-ink: #16392c;
+  --color-ambient: #287b6926;
+  --workbench-background: linear-gradient(120deg, #eef6f2, #f9fbfa 70%, #eff5f7);
   --shadow-card: 0 16px 48px var(--color-shadow); --shadow-popup: 0 8px 24px var(--color-shadow);
 }

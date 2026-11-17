@@ -161,6 +161,13 @@ export class LocalStore {
     return (this.db.query(`SELECT * FROM memories WHERE state IN ('pending_classification','approved','failed_retrying')
       AND (next_retry IS NULL OR next_retry<=?) ORDER BY created_at LIMIT 30`).all(now) as Record<string, any>[]).map(r => this.decode(r));
   }
+  queueStatus(now = Date.now()) {
+    const row = this.db.query(`SELECT count(*) AS waiting,
+      sum(CASE WHEN next_retry IS NULL OR next_retry<=? THEN 1 ELSE 0 END) AS due,
+      min(CASE WHEN next_retry>? THEN next_retry END) AS next_retry
+      FROM memories WHERE state IN ('pending_classification','approved','failed_retrying')`).get(now, now) as { waiting: number; due: number | null; next_retry: number | null };
+    return { waiting: Number(row.waiting || 0), due: Number(row.due || 0), next_retry: row.next_retry ? Number(row.next_retry) : null };
+  }
   recall(repo: string, context: RecallContext) {
     const rows = this.db.query(`SELECT * FROM memories WHERE repo=? AND state!='retracted'`).all(repo) as Record<string, any>[];
     return rankReferences(rows.map(row => ({ ...this.decode(row), source: "local" as const })), context);

@@ -75,7 +75,8 @@ for (const theme of ["light", "dark"]) {
     await page.getByRole("navigation").getByRole("button", { name: "设置", exact: true }).click();
     await expect(page.getByLabel("团队服务地址")).toBeVisible();
     expect(await contrast(page.getByLabel("团队服务地址"))).toBeGreaterThanOrEqual(4.5);
-    await page.getByLabel("模型来源").selectOption("api");
+    await page.getByRole("combobox", { name: "模型来源", exact: true }).click();
+    await page.getByRole("option", { name: "自定义 API", exact: true }).click();
     await expect(page.getByLabel("模型接口地址")).toBeVisible();
     expect(await contrast(page.getByLabel("模型接口地址"))).toBeGreaterThanOrEqual(4.5);
     const sections = page.locator(".local-settings-grid>.settings-section");

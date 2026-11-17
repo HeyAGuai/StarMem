@@ -50,7 +50,7 @@ test("private dashboard stores manual memories and locale without exposing secre
 test("legacy local proxy settings migrate away while device and model keys remain", () => {
   const dir = mkdtempSync(join(tmpdir(), "starmem-config-"));
   writeFileSync(join(dir, "settings.json"), JSON.stringify({
-    team_url: "https://agent.starai.chat", proxy_url: "http://127.0.0.1:7890",
+    team_url: "https://starmem.example.com", proxy_url: "http://127.0.0.1:7890",
     model: { base_url: "https://api.openai.com/v1", model: "fixture", api: "chat", reasoning: "low" },
     locale: "zh-CN", connected_at: null,
   }));

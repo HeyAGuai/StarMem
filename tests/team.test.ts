@@ -102,9 +102,9 @@ describe("team identity and project boundaries", () => {
     expect((await request("/api/devices", { cookie: memberCookie, body: { name: "bad" }, headers: { Origin: "http://attacker.invalid" } })).status).toBe(403);
   });
   test("HTTPS reverse proxy uses configured public origin and Secure cookies", async () => {
-    process.env.STARMEM_PUBLIC_URL = "https://agent.starai.chat";
+    process.env.STARMEM_PUBLIC_URL = "https://starmem.example.com";
     try {
-      const response = await request("/api/auth/login", { body: { email: "member@example.test", password }, headers: { Origin: "https://agent.starai.chat" } });
+      const response = await request("/api/auth/login", { body: { email: "member@example.test", password }, headers: { Origin: "https://starmem.example.com" } });
       expect(response.status).toBe(200);
       expect(response.headers.get("Set-Cookie")?.includes("Secure")).toBe(true);
       expect((await request("/api/auth/login", { body: { email: "member@example.test", password }, headers: { Origin: "https://attacker.invalid" } })).status).toBe(403);
@@ -160,6 +160,8 @@ describe("team identity and project boundaries", () => {
   test("project lists and direct routes enforce membership", async () => {
     const projects = (await (await request("/api/projects", { cookie: memberCookie })).json()).projects;
     expect(projects.map((p: any) => p.id)).toEqual([projectId]);
+    const activity = await db.query("SELECT max(created_at) AS latest FROM audit WHERE project_id=$1", [projectId]);
+    expect(Number(projects[0].updated_at)).toBe(Math.max(Number(projects[0].created_at), Number(activity[0].latest)));
     for (const suffix of ["memories", "members", "repos", "audit"]) {
       expect((await request(`/api/projects/${projectId}/${suffix}`, { cookie: outsiderCookie })).status).toBe(403);
     }

@@ -10,8 +10,12 @@ import { AsyncAction, CopyContent, DialogPresence, DiscardPrompt, Loading, Panel
 import { CommitLookup, LocalAccountLogin, ProjectSettings, UsagePanel, WorkDetail } from "./panels.tsx";
 import { ManualShare } from "./sharing.tsx";
 import { AmbientBackground } from "./motion.tsx";
+import { ProjectDirectory, rememberProject, type Project } from "./projects.tsx";
+import { TeamNavigation } from "./team-navigation.tsx";
 import "./style.css";
 import "./workspace.css";
+import "./projects.css";
+import "./workbench.css";
 
 const readView = () => {
   const hash = location.hash.slice(1);
@@ -20,7 +24,6 @@ const readView = () => {
 const formatDate = (value: number | string, locale: string) => value ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(Number(value))) : "-";
 const number = (value: number, locale: string) => new Intl.NumberFormat(locale).format(value);
 type Memory = Record<string, any>;
-type Project = { id: string; name: string; description: string; member_role: string; policy_prompt: string; policy_version: number; memory_count: number; repo_count: number; member_count: number };
 type User = { id: string; name: string; role: string; locale: Locale };
 type Field = { name: string; label: string; type?: string; value?: string; required?: boolean; minLength?: number; maxLength?: number; placeholder?: string; hint?: string; options?: { value: string; label: string }[] };
 type Dialog = { title: string; fields: Field[]; submit: (data: Record<string, string | boolean>) => Promise<void> };
@@ -90,7 +93,7 @@ function Login({ setup, tokenRequired, onLogin }: { setup: boolean; tokenRequire
     setValues(current => ({ ...current, [name]: e.target.value })); setError("");
   } });
   return <main className="login-page"><header className="auth-brand"><Brand /></header><section className="login-form">
-    <div className="auth-symbol"><Brand small /></div><h1>{t(setup ? "setupTitle" : "loginTitle")}</h1>
+    <div className="auth-symbol"><Brand /></div><h1>{t(setup ? "setupTitle" : "loginTitle")}</h1>
     <p className="auth-description">{t(setup ? "setupIntro" : "loginIntro")}</p>
     {setup && <ol className="setup-steps" aria-label={t("setupProgress")}>{["adminDetails", "teamDetails"].map((key, i) =>
       <li key={key} aria-current={step === i ? "step" : undefined} className={i <= step ? "step-active" : ""}><span>{i < step ? <Check size={13} /> : i + 1}</span>{t(key)}</li>)}</ol>}
@@ -281,6 +284,8 @@ function LocalSettings({ state, changed, dirty, login }: { state: any; changed: 
   const [testLatency, setTestLatency] = useState<number | null>(null);
   const config = state?.config as LocalConfig | undefined;
   const [modelSource, setModelSource] = useState(config?.model.source || "auto");
+  const [modelApi, setModelApi] = useState(config?.model.api || "chat");
+  const [reasoning, setReasoning] = useState(config?.model.reasoning || "none");
   if (!config) return null;
   const modelDraft = (d: Record<string, string>) => ({
     source: d.model_source, base_url: d.base_url || config.model.base_url, model: d.model || config.model.model,
@@ -307,13 +312,17 @@ function LocalSettings({ state, changed, dirty, login }: { state: any; changed: 
       : <button type="button" className="secondary" onClick={login}><LogIn size={16} />{t("loginTeam")}</button>}
     <p className="field-hint">{t("accountConnectionHint")}</p></section>
     <section className="settings-section"><div className="settings-section-heading"><h2><Laptop size={18} />{t("model")}</h2><Status state={state.model_configured ? "configured" : "unconfigured"} /></div>
-      <label>{t("modelSource")}<select name="model_source" value={modelSource} onChange={e => setModelSource(e.target.value as "auto" | "api")}><option value="auto">{t("autoModel")}</option><option value="api">{t("apiModel")}</option></select></label>
+      <label>{t("modelSource")}<SelectControl name="model_source" label={t("modelSource")} value={modelSource} disabled={busy || testing}
+        options={[{ value: "auto", label: t("autoModel") }, { value: "api", label: t("apiModel") }]}
+        onChange={value => { setModelSource(value as "auto" | "api"); edited(); }} /></label>
       <p className="field-hint">{t("modelSourceHint")}</p>
       {modelSource === "auto" && <p className="field-hint">{t("autoModelDetails")}</p>}
       <fieldset className="model-api-fields panel-enter" hidden={modelSource === "auto"} disabled={modelSource === "auto" || busy}>
         <label>{t("modelBaseUrl")}<input name="base_url" type="url" required defaultValue={config.model.base_url} /></label>
-        <div className="form-grid"><label>{t("modelName")}<input name="model" required defaultValue={config.model.model} /></label><label>{t("modelApi")}<select name="api" aria-label={t("modelApi")} defaultValue={config.model.api}><option value="chat">{t("chat")}</option><option value="responses">{t("responses")}</option></select></label></div>
-        <div className="form-grid"><label>{t("modelKey")}<PasswordInput name="model_key" aria-label={t("modelKey")} autoComplete="off" placeholder={t("keepKey")} /></label><label>{t("reasoning")}<select name="reasoning" defaultValue={config.model.reasoning}>{["none", "low", "medium", "high"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label></div>
+        <div className="form-grid"><label>{t("modelName")}<input name="model" required defaultValue={config.model.model} /></label><label>{t("modelApi")}<SelectControl name="api" label={t("modelApi")} value={modelApi} disabled={busy || testing}
+          options={["chat", "responses"].map(value => ({ value, label: t(value) }))} onChange={value => { setModelApi(value as "chat" | "responses"); edited(); }} /></label></div>
+        <div className="form-grid"><label>{t("modelKey")}<PasswordInput name="model_key" aria-label={t("modelKey")} autoComplete="off" placeholder={t("keepKey")} /></label><label>{t("reasoning")}<SelectControl name="reasoning" label={t("reasoning")} value={reasoning} disabled={busy || testing}
+          options={["none", "low", "medium", "high"].map(value => ({ value, label: t(value) }))} onChange={value => { setReasoning(value as typeof reasoning); edited(); }} /></label></div>
       </fieldset>
       <div className="model-test-actions"><button type="button" className="secondary" disabled={busy || testing} aria-busy={testing} onClick={async e => {
         const form = e.currentTarget.form!;
@@ -367,6 +376,7 @@ function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [noticeVars, setNoticeVars] = useState<Record<string, string | number>>({});
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [createdAccount, setCreatedAccount] = useState<{ id: string; name: string } | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
@@ -379,7 +389,7 @@ function App() {
   const [processing, setProcessing] = useState(false), [handoffOpen, setHandoffOpen] = useState(false), [handoffBusy, setHandoffBusy] = useState(false), [handoffError, setHandoffError] = useState("");
   const [workDetail, setWorkDetail] = useState<any>(null), [commitRepo, setCommitRepo] = useState<any>(null), [auditDetail, setAuditDetail] = useState<any>(null), [conflictDetail, setConflictDetail] = useState<any>(null);
   const [dirty, setDirty] = useState(false), [pendingNavigation, setPendingNavigation] = useState<(() => void) | null>(null);
-  const [theme, setTheme] = useState(localStorage.getItem("starmem.theme") || "dark"), [slow, setSlow] = useState(false);
+  const [theme, setTheme] = useState(localStorage.getItem("starmem.theme") || "light"), [slow, setSlow] = useState(false);
   const [motionPaused, setMotionPaused] = useState(localStorage.getItem("starmem.motion") === "paused");
   const [panelBusy, setPanelBusy] = useState(false);
   useUnloadGuard(dirty);
@@ -425,6 +435,9 @@ function App() {
     document.title = locale === "zh-CN" ? "星记 StarMem" : "StarMem";
   }, [locale]);
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem("starmem.theme", theme); }, [theme]);
+  useEffect(() => {
+    if (!isLocal && user && project && view !== "projects" && view !== "guide") rememberProject(user.id, project.id);
+  }, [isLocal, user?.id, project?.id, view]);
   useEffect(() => { const timer = setTimeout(() => { setSearch(q); setOffset(0); }, 300); return () => clearTimeout(timer); }, [q]);
   useEffect(() => {
     if (!loading && !refreshing) { setSlow(false); return; }
@@ -750,7 +763,6 @@ function App() {
     return value === listFilter;
   };
   const displayedRecords = records.filter(filterRows);
-  const displayedProjects = projects.filter(p => `${p.name} ${p.description}`.toLowerCase().includes(listQuery.toLowerCase()) && (!listFilter || p.member_role === listFilter));
   const displayedAccounts = accounts.filter(account => `${account.name} ${account.email}`.toLowerCase().includes(accountQuery.toLowerCase())
     && (!accountFilter || (account.disabled ? "disabled" : "active") === accountFilter));
   const noMatches = <Empty title={t("noMatches")}><button className="secondary" onClick={() => { setListFilter(""); setListQuery(""); }}>{t("clearFilters")}</button></Empty>;
@@ -763,15 +775,9 @@ function App() {
     {view === "guide" ? <Guide locale={locale} brand={<Brand />} language={language} />
     : !info ? <div className="initial"><Brand />{error ? <><p role="alert">{t(error)}</p><button className="secondary" onClick={changed}>{t("retry")}</button></> : <LoaderCircle className="spin" />}</div>
     : !isLocal && !user ? <><div className="login-language">{language}</div><Login setup={!!info.setup_required} tokenRequired={info.setup_token_required !== false} onLogin={() => { setAuthResolved(false); changed(); }} /></>
-    : <div className="app-shell">
+    : <div className={`app-shell team-shell${isLocal ? " local-shell" : ""} view-${view}${!isLocal && view === "projects" ? " projects-page" : ""}`}>
       <header className="command-deck"><div className="deck-brand"><Brand /><span className="workspace-label">{workspaceLabel}</span></div>
-        {isLocal && ["memories", "queue"].includes(view) && <div className="project-picker">
-          <SelectControl label={t("localProject")} value={localProjectId} prefix={<span className="project-picker-label"><Laptop size={15} /><span>{t("localScope")}</span></span>}
-          options={[{ value: "", label: t("allLocalProjects") }, ...localProjects.map(p => ({ value: p.id, label: p.kind === "unassigned" ? t("unassignedProject") : p.name,
-            description: p.kind === "directory" ? `${t("directoryProject")}${localProjects.some(other => other.id !== p.id && other.name === p.name) ? `: ${p.repo || p.id}` : ""}` : p.repo }))]} onChange={selectLocalProject} searchable /></div>}
-        {(!isLocal || sharedView) && <div className="project-picker">
-          <SelectControl label={t("project")} value={projectId} prefix={<span className="project-picker-label"><Users size={15} /><span>{t("teamScope")}</span></span>}
-          options={projects.length ? projects.map(p => ({ value: p.id, label: p.name })) : [{ value: "", label: t("noProject") }]} onChange={selectProject} searchable /></div>}
+        <TeamNavigation items={nav} view={view} navigate={navigate} local={isLocal} />
         <div className="deck-tools"><button className="icon-button" aria-label={t(motionPaused ? "resumeMotion" : "pauseMotion")} title={t(motionPaused ? "resumeMotion" : "pauseMotion")} aria-pressed={!motionPaused}
           onClick={() => { const paused = !motionPaused; setMotionPaused(paused); localStorage.setItem("starmem.motion", paused ? "paused" : "on"); }}>{motionPaused ? <Play size={16} /> : <Pause size={16} />}</button>
           <IconButton title={t(theme === "dark" ? "lightTheme" : "darkTheme")} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</IconButton><a className="topbar-help" href="#guide" title={t("guide")}><BookOpen size={16} /><span>{t("guide")}</span></a>{language}
@@ -783,6 +789,14 @@ function App() {
             : isLocal && <button className="secondary" onClick={() => { setLoginTarget("shared"); setAccountLogin(true); }}><LogIn size={16} />{t("loginTeam")}</button>}
           <span className="sidebar-status">{t(isLocal ? "footerLocal" : "footerTeam")}</span></div>
       </header>
+      {(isLocal && ["memories", "queue"].includes(view) || !isLocal && view !== "projects" || sharedView) &&
+        <div className="scope-bar"><div className="scope-bar-inner"><span className="scope-label">{t(localMemory ? "localScope" : "project")}</span><div className="project-picker">
+          {localMemory ? <SelectControl label={t("localProject")} value={localProjectId} prefix={<Laptop size={15} />}
+            options={[{ value: "", label: t("allLocalProjects") }, ...localProjects.map(p => ({ value: p.id, label: p.kind === "unassigned" ? t("unassignedProject") : p.name,
+              description: p.kind === "directory" ? `${t("directoryProject")}${localProjects.some(other => other.id !== p.id && other.name === p.name) ? `: ${p.repo || p.id}` : ""}` : p.repo }))]} onChange={selectLocalProject} searchable />
+            : <SelectControl label={t("project")} value={projectId} prefix={<Users size={15} />}
+              options={projects.length ? projects.map(p => ({ value: p.id, label: p.name })) : [{ value: "", label: t("noProject") }]} onChange={selectProject} searchable />}
+        </div></div></div>}
       <div className={`destination-rail ${mobileNav ? "mobile-open" : ""}`}><span className="mobile-menu"><IconButton title={t("overview")} onClick={() => setMobileNav(!mobileNav)}><Menu size={20} /></IconButton></span>
         <nav aria-label={t("overview")}>{nav.map(({ key, icon: Icon, label, group }) => <div className="nav-item" key={key}>
           {!isLocal && group && <div className="nav-group">{t(group)}</div>}
@@ -790,13 +804,21 @@ function App() {
           <Icon size={17} /><span>{t(label)}</span>{key === "queue" && stats.failed_retrying > 0 && <span className="nav-count">{number(stats.failed_retrying, locale)}</span>}</button></div>)}</nav></div>
       {mobileNav && <button className="nav-scrim" aria-label={t("close")} onClick={() => setMobileNav(false)} />}
       <div className="app-main">
-        <main className={`content page-transition${view === "settings" ? " settings-content" : ""}`} key={`${view}-${localMemory ? localProjectId : projectId}`}><div className="page-heading"><div><div className="topbar-left"><h1>{title}</h1>{view !== "settings" && <strong>{localMemory ? localProjectLabel(localProject) : project?.name || t("projects")}</strong>}</div>{(!isLocal || sharedView) && project?.description && <p className="page-description">{project.description}</p>}</div><div className="heading-actions">
+        <main className={`content page-transition${view === "settings" ? " settings-content" : ""}`} key={`${view}-${view === "projects" ? user?.id : localMemory ? localProjectId : projectId}`}><div className="page-heading"><div><div className="topbar-left"><h1>{title}</h1>{!isLocal && view === "projects" ? <span className="project-total">{projects.length}</span> : view !== "settings" && <strong>{localMemory ? localProjectLabel(localProject) : project?.name || t("projects")}</strong>}</div>{!isLocal && view === "projects" ? <p className="page-description">{t("projectIntro")}</p> : (!isLocal || sharedView) && project?.description && <p className="page-description">{project.description}</p>}</div><div className="heading-actions">
           <IconButton title={t("refresh")} onClick={changed} disabled={loading || refreshing}><RefreshCw size={17} className={loading || refreshing ? "spin" : ""} /></IconButton>
           {["memories", "shared", "queue"].includes(view) && (localMemory ? localProject?.repo : projectId) && <button className="secondary" onClick={() => void openHandoff()}><FileText size={16} />{t("handoff")}</button>}
           {isLocal && view === "memories" && <button className="primary" onClick={addNote}><Plus size={16} />{t("addNote")}</button>}
           {isLocal && view === "queue" && <AsyncAction className="primary" action={async () => {
-            setProcessing(true); try { await api("/api/local/process", {}); changed(); } finally { setProcessing(false); }
-          }}>{local?.processing ? <LoaderCircle size={16} className="spin" /> : <RefreshCw size={16} />}{t(local?.processing ? "processing" : "process")}</AsyncAction>}
+            setProcessing(true); setNotice("");
+            try {
+              const result = await api("/api/local/process", {});
+              const waiting = Number(result.waiting || 0);
+              const due = Number(result.due || 0);
+              setNotice(result.already_running ? "processRunning" : due > 0 ? "processDone" : waiting > 0 ? "processIdle" : "processClear");
+              setNoticeVars({ count: due || waiting, waiting, time: result.next_retry ? formatDate(result.next_retry, locale) : "-" });
+              changed();
+            } finally { setProcessing(false); }
+          }}>{processing || local?.processing ? <LoaderCircle size={16} className="spin" /> : <RefreshCw size={16} />}{t(processing || local?.processing ? "processing" : "process")}</AsyncAction>}
           {!isLocal && view === "projects" && user?.role === "admin" && <button className="primary" onClick={createProject}><Plus size={16} />{t("newProject")}</button>}
           {!isLocal && view === "repositories" && projectAdmin && <button className="primary" onClick={addRepo}><Plus size={16} />{t("addRepo")}</button>}
           {!isLocal && view === "members" && projectAdmin && user?.role === "admin" && <AsyncAction className="primary" action={addMember}><Plus size={16} />{t("addMember")}</AsyncAction>}
@@ -805,7 +827,7 @@ function App() {
         </div></div>
         {error && <PanelError error={error} retry={changed} />}{slow && <div className="waiting-notice" role="status">{t("slowRequest")}<button className="secondary" onClick={changed}>{t("retry")}</button>
           <button className="secondary" onClick={() => activeRequest.current?.abort()}>{t("cancelWaiting")}</button></div>}
-        {notice && <div role="status" className="toast"><Check size={16} />{t(notice)}<IconButton title={t("close")} onClick={() => setNotice("")}><X size={15} /></IconButton></div>}
+        {notice && <div role="status" className="toast"><Check size={16} />{t(notice, noticeVars)}<IconButton title={t("close")} onClick={() => setNotice("")}><X size={15} /></IconButton></div>}
         {sharedView && !user && <Empty title={t("loginTeam")} detail={t("localLoginHint")}><button className="primary" onClick={() => { setLoginTarget("shared"); setAccountLogin(true); }}>{t("signIn")}</button></Empty>}
         {(isLocal ? !!local : !loading) && view === "memories" && !search && (isLocal ? !local?.model_configured || !local?.account : !project || project.repo_count === 0) &&
           <section className="onboarding" aria-label={t("getStarted")}><div className="onboarding-heading"><div><h2>{t(isLocal ? "chooseUsageMode" : "prepareProject")}</h2></div><a href="#guide">{t("readGuide")}<ArrowUpRight size={14} /></a></div>
@@ -858,14 +880,13 @@ function App() {
               <button className="secondary" disabled={loading || !more} onClick={() => setOffset(n => n + Number(pageSize))}>{t("next")}<ArrowRight size={15} /></button></div>
           </section></div>
         </>}
-        {!isLocal && !["memories", "settings", "guide"].includes(view) && <div className="records-toolbar management-toolbar"><div className="search"><Search size={16} /><input aria-label={t("searchList")} placeholder={t("searchList")} value={listQuery} onChange={e => setListQuery(e.target.value)} /></div>
+        {!isLocal && !["projects", "memories", "settings", "guide"].includes(view) && <div className="records-toolbar management-toolbar"><div className="search"><Search size={16} /><input aria-label={t("searchList")} placeholder={t("searchList")} value={listQuery} onChange={e => setListQuery(e.target.value)} /></div>
           <SelectControl label={t("listFilter")} value={listFilter} options={[{ value: "", label: t("all") }, ...(listOptions[view] || []).map(value => ({ value, label: t(value) }))]} onChange={setListFilter} /></div>}
         {!isLocal && loading && view !== "memories" && <Loading />}
         {!isLocal && !loading && !error && !["memories", "settings", "projects", "members"].includes(view) && records.length > 0 && !displayedRecords.length &&
           noMatches}
-        {!isLocal && !loading && !error && view === "projects" && (displayedProjects.length ? <div className="table-scroll"><table><thead><tr><th>{t("project")}</th><th>{t("sharedMemories")}</th><th>{t("repoCount")}</th><th>{t("memberCount")}</th><th>{t("role")}</th><th /></tr></thead>
-          <tbody>{displayedProjects.map(p => <tr key={p.id}><td><strong>{p.name}</strong><small>{p.description}</small></td><td>{number(p.memory_count, locale)}</td><td>{number(p.repo_count, locale)}</td><td>{number(p.member_count, locale)}</td><td>{t(p.member_role)}</td>
-            <td><IconButton title={t("viewAll")} onClick={() => { selectProject(p.id); navigate("memories"); }}><ArrowRight size={17} /></IconButton></td></tr>)}</tbody></table></div> : projects.length ? noMatches : <Empty title={t("noProject")} detail={t(user?.role === "admin" ? "noProjectDetail" : "noAssignedProjectDetail")}>{user?.role === "admin" && <button className="primary" onClick={createProject}><Plus size={16} />{t("newProject")}</button>}</Empty>)}
+        {!isLocal && user && !loading && !error && view === "projects" && <ProjectDirectory projects={projects} userId={user.id}
+          open={(id, next = "memories") => { selectProject(id); navigate(next); }} />}
         {!isLocal && !loading && !error && view === "repositories" && (displayedRecords.length ? <div className="table-scroll"><table><thead><tr><th>{t("repository")}</th><th>{t("project")}</th><th>{t("proxy")}</th><th /></tr></thead><tbody>
           {displayedRecords.map(r => <tr key={r.repo}><td><span className="cell-with-icon"><GitBranch size={17} /><code>{r.repo}</code></span></td><td>{project?.name}</td><td><Status state={r.proxy_configured ? "configured" : "unconfigured"} /></td><td>{projectAdmin && <span className="row-actions"><IconButton title={t("editRepoProxy")} onClick={() => editRepoProxy(r)}><Pencil size={16} /></IconButton><IconButton title={t("remove")} onClick={() => setConfirmation({ title: t("confirmRemove"), body: `${r.repo} · ${t("removeRepoImpact")}`, action: () => mutate(`/api/projects/${projectId}/repos`, { repo: r.repo }, "DELETE") })}><Trash2 size={16} /></IconButton></span>}</td></tr>)}</tbody></table></div> : !records.length && <Empty title={t("noRepos")} detail={t("noReposDetail")}>{projectAdmin && <button className="primary" onClick={addRepo}><Plus size={16} />{t("addRepo")}</button>}</Empty>)}
         {!isLocal && !loading && !error && view === "members" && <>
@@ -920,7 +941,7 @@ function App() {
     <DialogPresence>{issuedKey && <Modal title={t("keyIssued")} close={() => setIssuedKey("")}><div className="form-body"><p>{t("keyOnce")}</p><CopyContent value={issuedKey} secret /></div><footer><button className="primary" onClick={() => setIssuedKey("")}>{t("close")}</button></footer></Modal>}</DialogPresence>
     <DialogPresence>{handoffOpen && <Modal title={t("handoff")} close={() => setHandoffOpen(false)}><div className="form-body">{handoffBusy ? <Loading compact />
       : handoffError ? <PanelError error={handoffError} retry={() => void openHandoff()} /> : <CopyContent value={handoff} />}</div></Modal>}</DialogPresence>
-    <DialogPresence>{accountLogin && <Modal title={t("loginTeam")} busy={panelBusy} close={() => setAccountLogin(false)}><LocalAccountLogin busyChanged={setPanelBusy} url={local?.config?.team_url || "https://cms.starai.chat/starmem/"}
+    <DialogPresence>{accountLogin && <Modal title={t("loginTeam")} busy={panelBusy} close={() => setAccountLogin(false)}><LocalAccountLogin busyChanged={setPanelBusy} url={local?.config?.team_url || "https://starmem.example.com/starmem/"}
       done={value => { setUser(value); setAccountLogin(false); setProjects([]); setMemories([]); location.hash = loginTarget; changed(); }} /></Modal>}</DialogPresence>
     <DialogPresence>{workDetail && <Modal drawer busy={panelBusy} title={t("workItems")} close={() => guard(() => { setWorkDetail(null); setDirty(false); })}><WorkDetail busyChanged={setPanelBusy} item={workDetail} changed={changed} dirty={setDirty} /></Modal>}</DialogPresence>
     <DialogPresence>{commitRepo && <Modal title={t("lookupCommit")} busy={panelBusy} close={() => setCommitRepo(null)}><CommitLookup busyChanged={setPanelBusy} repo={commitRepo.repo} projectId={projectId} /></Modal>}</DialogPresence>

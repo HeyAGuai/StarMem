@@ -42,7 +42,7 @@
 需要 Git、Bun 1.3+、Node.js 20+，以及此私有仓库的读取权限。
 
 ```sh
-git clone https://github.com/shibiao97/StarMem.git
+git clone https://github.com/YOUR_ORG/StarMem.git
 cd StarMem
 bun install --frozen-lockfile
 bun run build
@@ -52,7 +52,7 @@ bun run start
 保持服务运行，打开 http://127.0.0.1:37720。本机看板仅监听回环地址，无需网页登录。
 
 1. 管理员在团队后台创建账号，将账号添加到指定项目。
-2. 成员在本机看板点击「登录团队」，填写团队地址 https://cms.starai.chat/starmem/、邮箱和密码。
+2. 成员在本机看板点击「登录团队」，填写团队地址 https://starmem.example.com/starmem/、邮箱和密码。
 3. 登录后即可查看已分配项目的共享记忆；同步与 MCP 自动连接，无需复制或填写设备密钥。本机重启保留登录，退出账号会断开同步。
 4. 默认模型来源为「本机服务 API」，只使用 StarMem 本机服务可访问的独立 API 环境配置；它不会读取 Codex/Claude 内部模型选择。
 5. 如果 Agent 只有订阅会话，StarMem 不能复用订阅登录，会显示错误；请切换到「自定义 API」，填写模型地址、模型名称、接口类型和模型密钥。
@@ -99,9 +99,9 @@ Bun 必须在客户端 PATH 中，MCP 进程应在目标 Git 仓库目录运行�
 ```text
 请帮我部署并配置 StarMem 的云端服务和这台电脑上的本机服务、会话 Hooks、只读 MCP 与摘要模型。
 
-StarMem GitHub 源码仓库是 https://github.com/shibiao97/StarMem.git，这是代码仓库地址（私有仓库，需要我已有的 GitHub 访问权限），不是团队服务器地址。请先检查仓库中的 README.md 和 docs/DEPLOYMENT.md，按项目现有方式部署云端服务。部署前核对当前线上版本并执行数据库备份；保留服务器 .env、.starmem、backups 和数据库卷，不运行会删除数据的命令。只有在当前环境已有安全可用的 SSH 访问方式时才继续；不要让我在聊天中发送 SSH 密码、私钥、Token 或其他凭证。若无法安全访问服务器，先停下并告诉我需要我在本机完成哪一步。
+StarMem GitHub 源码仓库是 https://github.com/YOUR_ORG/StarMem.git，这是代码仓库地址（如为私有仓库，使用已有的 GitHub 访问权限），不是团队服务器地址。请先检查仓库中的 README.md 和 docs/DEPLOYMENT.md，按项目现有方式部署云端服务。部署前核对当前线上版本并执行数据库备份；保留服务器 .env、.starmem、backups 和数据库卷，不运行会删除数据的命令。只有在当前环境已有安全可用的 SSH 访问方式时才继续；不要让我在聊天中发送 SSH 密码、私钥、Token 或其他凭证。若无法安全访问服务器，先停下并告诉我需要我在本机完成哪一步。
 
-团队服务器地址填写：xxx。这里的 xxx 是 StarMem 团队云端服务的完整 HTTPS 服务地址（包含路径），例如 https://cms.starai.chat/starmem/；不是 GitHub 源码仓库地址、Git 项目 origin，也不是本机地址 http://127.0.0.1:37720。若 xxx 仍是占位符或地址不明确，请先问我实际地址。
+团队服务器地址填写：xxx。这里的 xxx 是 StarMem 团队云端服务的完整 HTTPS 服务地址（包含路径），例如 https://starmem.example.com/starmem/；不是 GitHub 源码仓库地址、Git 项目 origin，也不是本机地址 http://127.0.0.1:37720。若 xxx 仍是占位符或地址不明确，请先问我实际地址。
 
 云端部署验收后，再从上述 GitHub 仓库在本机安装/更新 StarMem，检查当前 Agent 支持的 MCP 与 Hooks 格式。修改配置前备份原文件，只改 StarMem 所需内容；避免在同一个 Agent 中重复启用会话采集插件。
 
