@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Bug, Check, ChevronDown,
 import { zh, en, type TextKey } from "./i18n.ts";
 import { Guide } from "./guide.tsx";
 import { memoryTypes, type LocalConfig, type MemoryActivity } from "../shared/types.ts";
-import { api, ApiError, errorCode as code } from "./api.ts";
+import { api, appUrl, ApiError, errorCode as code } from "./api.ts";
 import { I18n, useI18n, type Locale } from "./context.tsx";
 import { AsyncAction, CopyContent, DialogPresence, DiscardPrompt, Loading, PanelError, PasswordInput, SelectControl, Tabs, useUnloadGuard } from "./controls.tsx";
 import { CommitLookup, LocalAccountLogin, ProjectSettings, UsagePanel, WorkDetail } from "./panels.tsx";
@@ -276,27 +276,32 @@ function LocalSettings({ state, changed, dirty, login }: { state: any; changed: 
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [tab, setTab] = useState("connection");
+  const [testing, setTesting] = useState(false);
+  const [testError, setTestError] = useState("");
+  const [testLatency, setTestLatency] = useState<number | null>(null);
   const config = state?.config as LocalConfig | undefined;
   const [modelSource, setModelSource] = useState(config?.model.source || "auto");
   if (!config) return null;
+  const modelDraft = (d: Record<string, string>) => ({
+    source: d.model_source, base_url: d.base_url || config.model.base_url, model: d.model || config.model.model,
+    api: d.api || config.model.api, reasoning: d.reasoning || config.model.reasoning,
+  });
+  const edited = () => { dirty(true); setSaved(false); setTestError(""); setTestLatency(null); };
   return <><Tabs values={[{ value: "connection", label: t("connectionModel") }, { value: "usage", label: t("usageCache") }]} active={tab} onChange={setTab} />
     <div hidden={tab !== "usage"}>{tab === "usage" && <UsagePanel />}</div>
-    <div hidden={tab !== "connection"}><form className="settings-form" onInput={() => { dirty(true); setSaved(false); }} onChange={() => { dirty(true); setSaved(false); }} onSubmit={async e => {
+    <div hidden={tab !== "connection"}><form className="settings-form" onInput={edited} onChange={edited} onSubmit={async e => {
     e.preventDefault(); setBusy(true); setError(""); setSaved(false);
     const form = e.currentTarget;
     const d = Object.fromEntries(new FormData(form)) as Record<string, string>;
     try {
-      await api("/api/local/config", { config: { team_url: d.team_url, locale, model: {
-        source: d.model_source, base_url: d.base_url || config.model.base_url, model: d.model || config.model.model,
-        api: d.api || config.model.api, reasoning: d.reasoning || config.model.reasoning,
-      } },
+      await api("/api/local/config", { config: { team_url: d.team_url, locale, model: modelDraft(d) },
         ...(d.model_key ? { model_key: d.model_key } : {}),
       }, "PUT");
       const modelInput = form.elements.namedItem("model_key") as HTMLInputElement | null;
       if (modelInput) modelInput.value = "";
       dirty(false); changed(); setSaved(true);
     } catch (e) { setError(code(e)); } finally { setBusy(false); }
-  }}><fieldset disabled={busy} className="local-settings-grid"><section className="settings-section"><div className="settings-section-heading"><h2><Users size={18} />{t("teamConnection")}</h2><Status state={state.account ? "connected" : "disconnected"} /></div>
+  }}><fieldset disabled={busy || testing} className="local-settings-grid"><section className="settings-section"><div className="settings-section-heading"><h2><Users size={18} />{t("teamConnection")}</h2><Status state={state.account ? "connected" : "disconnected"} /></div>
     <label>{t("teamUrl")}<input name="team_url" type="url" required readOnly={!!state.account} defaultValue={config.team_url} /></label>
     {state.account ? <p>{state.account.name} · {state.account.email}</p>
       : <button type="button" className="secondary" onClick={login}><LogIn size={16} />{t("loginTeam")}</button>}
@@ -310,7 +315,20 @@ function LocalSettings({ state, changed, dirty, login }: { state: any; changed: 
         <div className="form-grid"><label>{t("modelName")}<input name="model" required defaultValue={config.model.model} /></label><label>{t("modelApi")}<select name="api" aria-label={t("modelApi")} defaultValue={config.model.api}><option value="chat">{t("chat")}</option><option value="responses">{t("responses")}</option></select></label></div>
         <div className="form-grid"><label>{t("modelKey")}<PasswordInput name="model_key" aria-label={t("modelKey")} autoComplete="off" placeholder={t("keepKey")} /></label><label>{t("reasoning")}<select name="reasoning" defaultValue={config.model.reasoning}>{["none", "low", "medium", "high"].map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label></div>
       </fieldset>
-    </section></fieldset>{error && <div role="alert" className="error">{t(error)}</div>}<div className="settings-actions"><button className="primary" disabled={busy} aria-busy={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}{t("save")}</button>{saved && <span role="status" className="accent">{t("saved")}</span>}</div></form></div></>;
+      <div className="model-test-actions"><button type="button" className="secondary" disabled={busy || testing} aria-busy={testing} onClick={async e => {
+        const form = e.currentTarget.form!;
+        if (!form.reportValidity()) return;
+        const d = Object.fromEntries(new FormData(form)) as Record<string, string>;
+        setTesting(true); setTestError(""); setTestLatency(null);
+        try {
+          const result = await api("/api/local/model/test", { model: modelDraft(d), ...(d.model_key ? { model_key: d.model_key } : {}) }, "POST", undefined, undefined, 50000);
+          setTestLatency(result.latency_ms);
+        } catch (error) { setTestError(code(error)); } finally { setTesting(false); }
+      }}>{testing ? <LoaderCircle size={16} className="spin" /> : <Play size={16} />}{t(testing ? "testingModel" : "testModelConnection")}</button>
+        {testLatency !== null && <span role="status" className="accent">{t("modelTestSuccess", { ms: testLatency })}</span>}
+      </div>
+      {testError && <div role="alert" className="error">{t("modelTestFailed", { reason: t(testError) })}</div>}
+    </section></fieldset>{error && <div role="alert" className="error">{t(error)}</div>}<div className="settings-actions"><button className="primary" disabled={busy || testing} aria-busy={busy}>{busy ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />}{t("save")}</button>{saved && <span role="status" className="accent">{t("saved")}</span>}</div></form></div></>;
 }
 
 function App() {
@@ -546,7 +564,7 @@ function App() {
   }, [info?.mode, user?.id, projectId, localProjectId, view, search, filter, memoryType, validity, memoryTab, sort, pageSize, offset, revision]);
   useEffect(() => {
     if (!info || !user) return;
-    const events = new EventSource(`${teamPrefix}/events`);
+    const events = new EventSource(appUrl(`${teamPrefix}/events`));
     const clearShared = () => {
       if (isLocal && !sharedView) return;
       activeRequest.current?.abort();
@@ -702,15 +720,16 @@ function App() {
     setUser(null); setProjects([]); setRecords([]); setMemories([]); setSelected(null); setTotal(0); setAccountLogin(false);
     if (isLocal) location.hash = "memories";
   }
-  const language = <label className="language"><Globe2 size={15} /><select aria-label={t("language")} value={locale} onChange={e => void switchLocale(e.target.value as Locale)}>
-    <option value="zh-CN">简体中文</option><option value="en-US">English</option></select></label>;
+  const language = <div className="language"><SelectControl label={t("language")} value={locale}
+    prefix={<Globe2 size={15} />} options={[{ value: "zh-CN", label: "简体中文" }, { value: "en-US", label: "English" }]}
+    onChange={value => void switchLocale(value as Locale)} /></div>;
   const title = isLocal ? view === "memories" ? t("privateMemories") : view === "shared" ? t("sharedMemories") : t(view === "work" ? "workItems" : view) : t(view === "work" ? "workItems" : view);
   const workspaceLabel = t(isLocal ? "localWorkspace" : user?.role === "admin" ? "teamWorkspace" : "userWorkspace");
   const nav = isLocal ? [
     { key: "memories", icon: FileText, label: "privateMemories" }, { key: "shared", icon: Users, label: "sharedMemories" },
     ...(user ? [{ key: "queue", icon: Upload, label: "queue" }] : []), { key: "settings", icon: Settings2, label: "settings" },
   ] : [
-    { key: "memories", icon: FileText, label: "memories" }, { key: "projects", icon: FolderGit2, label: "projects" },
+    { key: "projects", icon: FolderGit2, label: "projects" }, { key: "memories", icon: FileText, label: "memories" },
     { key: "conflicts", icon: ShieldCheck, label: "conflicts", group: "projectWork" }, { key: "work", icon: Check, label: "workItems" },
     { key: "integrations", icon: Globe2, label: "integrations" },
     ...(user?.role === "admin" || projectAdmin ? [{ key: "repositories", icon: GitBranch, label: "repositories", group: "manage" }, { key: "members", icon: Users, label: "members" }] : []),
@@ -901,7 +920,7 @@ function App() {
     <DialogPresence>{issuedKey && <Modal title={t("keyIssued")} close={() => setIssuedKey("")}><div className="form-body"><p>{t("keyOnce")}</p><CopyContent value={issuedKey} secret /></div><footer><button className="primary" onClick={() => setIssuedKey("")}>{t("close")}</button></footer></Modal>}</DialogPresence>
     <DialogPresence>{handoffOpen && <Modal title={t("handoff")} close={() => setHandoffOpen(false)}><div className="form-body">{handoffBusy ? <Loading compact />
       : handoffError ? <PanelError error={handoffError} retry={() => void openHandoff()} /> : <CopyContent value={handoff} />}</div></Modal>}</DialogPresence>
-    <DialogPresence>{accountLogin && <Modal title={t("loginTeam")} busy={panelBusy} close={() => setAccountLogin(false)}><LocalAccountLogin busyChanged={setPanelBusy} url={local?.config?.team_url || "https://agent.starai.chat"}
+    <DialogPresence>{accountLogin && <Modal title={t("loginTeam")} busy={panelBusy} close={() => setAccountLogin(false)}><LocalAccountLogin busyChanged={setPanelBusy} url={local?.config?.team_url || "https://cms.starai.chat/starmem/"}
       done={value => { setUser(value); setAccountLogin(false); setProjects([]); setMemories([]); location.hash = loginTarget; changed(); }} /></Modal>}</DialogPresence>
     <DialogPresence>{workDetail && <Modal drawer busy={panelBusy} title={t("workItems")} close={() => guard(() => { setWorkDetail(null); setDirty(false); })}><WorkDetail busyChanged={setPanelBusy} item={workDetail} changed={changed} dirty={setDirty} /></Modal>}</DialogPresence>
     <DialogPresence>{commitRepo && <Modal title={t("lookupCommit")} busy={panelBusy} close={() => setCommitRepo(null)}><CommitLookup busyChanged={setPanelBusy} repo={commitRepo.repo} projectId={projectId} /></Modal>}</DialogPresence>

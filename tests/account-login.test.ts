@@ -14,21 +14,27 @@ afterEach(async () => { for (const action of cleanup.splice(0).reverse()) await 
 const content = { title: "Account-owned project knowledge", type: "decision" as const,
   summary: "Membership determines access.", facts: [], decisions: [], fixes: [], constraints: [], files: [] };
 
-async function fixture() {
+async function fixture(prefix = "") {
   const db = embeddedDatabase(); await migrate(db); cleanup.push(() => db.close());
   const team = createTeamApp(db);
   let failEnrollment = false;
   let loseShareReply = false;
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async request => {
+    if (prefix) {
+      const url = new URL(request.url);
+      if (!url.pathname.startsWith(`${prefix}/`)) return new Response(null, { status: 404 });
+      url.pathname = url.pathname.slice(prefix.length);
+      request = new Request(url, request);
+    }
     if (failEnrollment && new URL(request.url).pathname === "/api/devices" && request.method === "POST") return Response.json({ error: { code: "internal_error" } }, { status: 503 });
     const response = await team.fetch(request);
     return loseShareReply && new URL(request.url).pathname === "/api/memories/manual"
       ? Response.json({ error: { code: "team_unavailable" } }, { status: 503 }) : response;
   } });
   cleanup.push(() => server.stop(true));
-  const url = server.url.origin, password = `A1!${crypto.randomUUID()}`;
+  const url = `${server.url.origin}${prefix}`, password = `A1!${crypto.randomUUID()}`;
   const remote = (path: string, body?: unknown, cookie = "", method = body ? "POST" : "GET") => fetch(`${url}${path}`, {
-    method, headers: { Origin: url, Cookie: cookie, "Content-Type": "application/json" },
+    method, headers: { Origin: new URL(url).origin, Cookie: cookie, "Content-Type": "application/json" },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   const setup = await remote("/api/auth/setup", { name: "Admin", email: "admin@example.test", password, team: "Account team" });
@@ -59,6 +65,18 @@ async function fixture() {
     restart: () => { local = createLocalApp(store, dir, dir); }, process: () => local.processQueue(),
     failEnrollment: (value: boolean) => { failEnrollment = value; }, loseShareReply: (value: boolean) => { loseShareReply = value; } };
 }
+
+test("account and device clients retain a team service subpath", async () => {
+  const f = await fixture("/starmem"), cookie = await f.login();
+  const response = await f.request("/api/local/team/projects", undefined, cookie);
+  expect(response.status).toBe(200);
+  expect((await response.json()).projects.map((project: any) => project.id)).toEqual([f.projects[0]]);
+  const client = new TeamClient(f.url, readSecrets(f.dir).device_key!);
+  expect((await client.resolve("github.com/account/alice"))?.id).toBe(f.projects[0]);
+  expect((await client.call("/v1/team/status")).user.id).toBe(f.ids[0]);
+  expect((await f.request("/api/local/team/auth/logout", {}, cookie)).status).toBe(200);
+  await expect(client.call("/v1/team/status")).rejects.toThrow("unauthorized");
+});
 
 test("manual sharing previews redaction, preserves old manual sources and enforces account/project authorization", async () => {
   const f = await fixture(), cookie = await f.login();

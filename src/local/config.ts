@@ -9,7 +9,7 @@ export const configSchema = z.object({
   team_url: z.url().refine(v => {
     const u = new URL(v);
     return !u.username && !u.password && (u.protocol === "https:" || (u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)));
-  }).default("https://agent.starai.chat"),
+  }).default("https://cms.starai.chat/starmem/"),
   model: z.object({
     source: z.enum(["auto", "api"]).default("auto"),
     base_url: z.url().refine(v => ["http:", "https:"].includes(new URL(v).protocol) && !new URL(v).password).default("https://api.openai.com/v1"),

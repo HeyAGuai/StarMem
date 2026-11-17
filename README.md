@@ -1,8 +1,6 @@
 # 星记 StarMem
 
-基于 Claude-Mem 15.9.0 二次开发的团队项目记忆系统。默认中文，可切换英文。
-这是独立产品，不是 Claude-Mem 官方版本。来源、许可证与复用范围见
-[UPSTREAM.md](UPSTREAM.md)、[LICENSE](LICENSE) 和 [NOTICE](NOTICE)。
+团队项目记忆系统。默认中文，可切换英文。
 
 ## 使用教程
 
@@ -23,7 +21,6 @@ bun run dev
 
 打开 `http://127.0.0.1:37720`。本机看板无需登录，只监听回环地址。
 本机配置、凭证、SQLite 记忆库位于 `~/.starmem`。
-本项目不会读取、导入、迁移或覆盖 `~/.claude-mem`。
 
 在看板「设置」中填写模型地址、模型名称、接口类型和模型密钥。
 兼容 Chat Completions 与 Responses，可设置推理强度。
@@ -78,7 +75,7 @@ bun run dev:team
 
 ```json
 {
-  "team_url": "https://agent.starai.chat",
+  "team_url": "https://cms.starai.chat/starmem/",
   "device_key": "YOUR_DEVICE_KEY_HERE"
 }
 ```
@@ -105,9 +102,6 @@ Agent hooks
   -> 持久化队列
   -> 服务端再次检查项目权限、隐私、规则版本及幂等ID
 ```
-
-沿用上游的 XML 观察记录及会话摘要解析，保留原始解析器和代码模式资源。
-StarMem 不复制上游已安装的工作进程、用户配置、云端同步或遥测。
 
 - **只共享结构化摘要**：标题、类型、摘要、事实、决策、修复、约束、相对文件名、仓库、分支、提交、Agent 与时间。
 - **不上传原始内容**：提示词、完整会话、工具输出、终端日志和本机绝对路径。
@@ -136,7 +130,7 @@ StarMem 不复制上游已安装的工作进程、用户配置、云端同步或
 在 Agent 插件管理器中从此目录安装 StarMem。插件启动前先执行依赖安装及构建，
 并保证 Agent 环境中可以找到 `node`、`bun`。
 本次实现没有替你修改现有 Agent 的已安装插件配置。
-同一个 Agent 中只启用 Claude-Mem 或 StarMem 其中一个，避免重复采集。
+避免在同一个 Agent 中重复启用会话采集插件。
 
 hook 支持 `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Stop`。
 必须包含真实的 `session_id` 和 `cwd`。会话键按 Agent 和目录隔离，避免混合不同项目。
@@ -178,9 +172,14 @@ hook 支持 `SessionStart`、`UserPromptSubmit`、`PostToolUse`、`Stop`。
 
 ## 生产部署
 
-线上地址：`https://agent.starai.chat`。2026年11月5日已部署至新服务器；
-部署结果、初始化与更新步骤见[部署记录](docs/DEPLOYMENT.md)。
-以下步骤也适用于重新部署。
+线上地址：`https://cms.starai.chat/starmem/`。2026年11月17日改为东京服务器上复用 CMS 域名的 Nginx 路径入口，
+保留原有账号、项目与记忆。部署结果、初始化与更新步骤见[部署记录](docs/DEPLOYMENT.md)。
+客户端的团队服务地址也填写上述完整地址。
+
+当前服务器保留 Caddy 管理 HTTPS 及已有 CMS 站点，由内部 Nginx 将 `/starmem/` 转发到应用。
+更新时使用 `compose.yaml` 和 `deploy/compose.path.yaml`，只更新应用及 Nginx；
+不要覆盖线上 `deploy/Caddyfile`，也不要重建承载 CMS 的 Caddy 容器。
+以下为最初独立域名模式的部署步骤；当前路径模式以部署记录为准。
 
 1. 为域名配置服务器 DNS，开放80/443，安装 Docker Compose。
 2. 按 `.env.example` 在服务器创建受保护的 `.env`，填写随机数据库密码及初始化凭证。
@@ -203,7 +202,7 @@ HTTPS Cookie 标为 Secure。PostgreSQL 没有宿主机端口映射。
 | `STARMEM_SERVER_PORT` | 团队服务端口，默认37721 |
 | `STARMEM_SERVER_HOST` | 默认127.0.0.1，容器中0.0.0.0 |
 | `STARMEM_DATABASE_URL` | PostgreSQL连接，仅服务端使用 |
-| `STARMEM_PUBLIC_URL` | 生产服务的完整HTTPS地址 |
+| `STARMEM_PUBLIC_URL` | 生产服务的完整HTTPS地址，路径模式包含 `/starmem/` |
 | `STARMEM_SETUP_TOKEN` | 生产首次创建管理员的初始化凭证 |
 | `STARMEM_MODEL_KEY` | 可选本机模型 API 密钥 |
 | `STARMEM_PROXY_ENCRYPTION_KEY` | 云端加密各仓库代理凭证的密钥；设置仓库代理账号密码前必须配置 |

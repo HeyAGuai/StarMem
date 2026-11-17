@@ -59,7 +59,7 @@ Keep the service running and open http://127.0.0.1:37720. The local dashboard on
 listens on loopback and does not require website sign-in.
 
 1. Ask the administrator to create your account and assign its projects.
-2. Click Sign in to team in the local dashboard. Enter https://agent.starai.chat, your email and password.
+2. Click Sign in to team in the local dashboard. Enter https://cms.starai.chat/starmem/, your email and password.
 3. Assigned projects, background sync and MCP use your account automatically. No manual device key is required. Login survives service restarts; signing out disconnects synchronization.
 
 Local memory details explain sharing decisions and missing information. Insufficient context and project relevance are business judgments, not mandatory privacy labels. Older records without explanations can be classified again using the configured model.
@@ -102,7 +102,7 @@ repository so its origin identifies the project.
 The repository includes `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`
 and `plugin/hooks/`. Automatic collection also needs Hooks, the local service and
 a model. Check your client's version and supported plugin format before installing.
-Enable only one of StarMem or Claude-Mem collection in the same Agent.
+Avoid enabling duplicate session collection plugins in the same Agent.
 
 You can give the following request to an AI to help configure StarMem MCP, Hooks
 and the summary model on this computer:
@@ -112,9 +112,9 @@ Please deploy and configure StarMem's cloud service and the local service, sessi
 
 StarMem's GitHub source repository is https://github.com/shibiao97/StarMem.git. This is the code repository (private; use only my existing GitHub access), not the team server URL. First inspect README.md and docs/DEPLOYMENT.md and follow the project's deployment procedure. Before deploying, verify the current live version and create a database backup. Preserve the server's .env, .starmem, backups and database volume; do not run destructive data-removal commands. Continue only if secure SSH access is already available in this environment. Do not ask me to send SSH passwords, private keys, tokens or other credentials in chat. If secure server access is unavailable, stop and tell me what I need to do locally.
 
-Set the team server address to: xxx. Here xxx means the HTTPS root URL of the StarMem cloud team service, for example https://agent.starai.chat. It is not the GitHub source repository, a Git project origin, or the local address http://127.0.0.1:37720. If xxx is still a placeholder or the URL is unclear, ask me for the real address first.
+Set the team server address to: xxx. Here xxx means the complete HTTPS service URL (including its path) of the StarMem cloud team service, for example https://cms.starai.chat/starmem/. It is not the GitHub source repository, a Git project origin, or the local address http://127.0.0.1:37720. If xxx is still a placeholder or the URL is unclear, ask me for the real address first.
 
-After verifying the cloud deployment, install or update StarMem locally from that GitHub repository. Check the current Agent's supported MCP and Hooks format. Back up any existing config before editing, change only StarMem-related entries, and do not enable StarMem and Claude-Mem collection together.
+After verifying the cloud deployment, install or update StarMem locally from that GitHub repository. Check the current Agent's supported MCP and Hooks format. Back up any existing config before editing, change only StarMem-related entries, and avoid enabling duplicate session collection plugins in the same Agent.
 
 Guide me to open the local StarMem dashboard at http://127.0.0.1:37720 and sign in with the team URL, email and password to access assigned projects. No manual device key is required. Then select a summary model source in Settings. If the local service has no independently callable model API, explain that a subscription session is not an API credential and have me enter the model API URL, model name, API type and API key directly in local Settings. Do not ask me to send passwords or API keys in chat. Never put secrets in MCP config, commands, logs or the team server; keep them in local settings only.
 

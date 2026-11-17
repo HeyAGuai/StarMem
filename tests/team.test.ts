@@ -110,6 +110,25 @@ describe("team identity and project boundaries", () => {
       expect((await request("/api/auth/login", { body: { email: "member@example.test", password }, headers: { Origin: "https://attacker.invalid" } })).status).toBe(403);
     } finally { delete process.env.STARMEM_PUBLIC_URL; }
   });
+  test("subpath reverse proxy scopes login and logout cookies to the public path", async () => {
+    process.env.STARMEM_PUBLIC_URL = "https://203.0.113.10/starmem/";
+    const headers = { Origin: "https://203.0.113.10" };
+    try {
+      const response = await request("/api/auth/login", { body: { email: "member@example.test", password }, headers });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Set-Cookie")?.split(";").some(value => value.trim() === "Path=/starmem/")).toBe(true);
+      expect(response.headers.get("Set-Cookie")?.includes("Secure")).toBe(true);
+      const cookie = response.headers.get("Set-Cookie")!.split(";")[0];
+      expect((await request("/api/me", { cookie, headers })).status).toBe(200);
+      const logout = await request("/api/auth/logout", { cookie, body: {}, headers });
+      expect(logout.status).toBe(200);
+      expect(logout.headers.get("Set-Cookie")?.split(";").some(value => value.trim() === "Path=/starmem/")).toBe(true);
+      expect((await request("/api/me", { cookie, headers })).status).toBe(401);
+      expect((await request("/api/auth/login", {
+        body: { email: "member@example.test", password }, headers: { Origin: "https://attacker.invalid" },
+      })).status).toBe(403);
+    } finally { delete process.env.STARMEM_PUBLIC_URL; }
+  });
   test("unauthenticated requests and bad passwords are rejected", async () => {
     expect((await request("/api/projects")).status).toBe(401);
     expect((await request("/api/auth/login", { body: { email: "member@example.test", password: "incorrect" } })).status).toBe(401);

@@ -1,7 +1,7 @@
 {
   "name": "starmem",
   "version": "0.1.0",
-  "description": "StarMem team project memory, derived from Claude-Mem",
+  "description": "StarMem team project memory",
   "type": "module",
   "license": "Apache-2.0",
   "bin": { "starmem": "./bin/starmem" },
@@ -34,5 +34,5 @@
     "@types/react-dom": "^19.2.0",
     "typescript": "^5.9.0"
   },
-  "files": ["bin", "src", "dist", "plugin", ".claude-plugin", ".codex-plugin", "LICENSE", "NOTICE", "UPSTREAM.md", "README.md"]
+  "files": ["bin", "src", "dist", "plugin", ".claude-plugin", ".codex-plugin", "LICENSE", "NOTICE", "README.md"]
 }

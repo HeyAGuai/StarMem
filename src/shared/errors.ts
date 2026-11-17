@@ -23,6 +23,7 @@ const messages: Record<string, [string, string]> = {
   retracted: ["该记忆已被撤回或删除", "This memory was retracted or deleted"],
   git_integration_unavailable: ["Git 平台暂时无法访问", "The Git provider is temporarily unavailable"],
   host_model_unavailable: ["未找到宿主软件可独立调用的模型 API。订阅会话不能复用，请在本机设置中配置模型 API", "No independently callable host model API was found. Subscription sessions cannot be reused; configure a model API in local Settings."],
+  model_endpoint_not_found: ["模型接口返回 HTTP 404，请检查接口地址、接口类型或模型名称", "The model API returned HTTP 404. Check the base URL, API type or model name."],
   proxy_encryption_not_configured: ["云端尚未配置代理凭证加密密钥，暂时不能保存代理账号密码", "The cloud server has no proxy credential encryption key, so proxy credentials cannot be saved."],
 };
 

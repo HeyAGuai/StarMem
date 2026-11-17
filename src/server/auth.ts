@@ -3,7 +3,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { Context } from "hono";
 import type { Sql } from "./db.ts";
 import { AppError } from "../shared/errors.ts";
-import { publicOrigin } from "./origin.ts";
+import { publicOrigin, publicPath } from "./origin.ts";
 
 export interface Identity {
   id: string; team_id: string; name: string; email: string; role: "admin" | "member"; locale: string;
@@ -46,14 +46,14 @@ export async function createSession(c: Context, db: Sql, userId: string) {
   await db.query("DELETE FROM sessions WHERE expires_at<$1", [Date.now()]);
   await db.query("INSERT INTO sessions VALUES ($1,$2,$3)", [hash(token), userId, Date.now() + 7 * 86400000]);
   setCookie(c, "sm_session", token, {
-    httpOnly: true, secure: publicOrigin(c.req.url).startsWith("https:"), sameSite: "Strict", path: "/", maxAge: 7 * 86400,
+    httpOnly: true, secure: publicOrigin(c.req.url).startsWith("https:"), sameSite: "Strict", path: publicPath(), maxAge: 7 * 86400,
   });
 }
 
 export async function logout(c: Context, db: Sql) {
   const token = getCookie(c, "sm_session");
   if (token) await db.query("DELETE FROM sessions WHERE token_hash=$1", [hash(token)]);
-  deleteCookie(c, "sm_session", { path: "/" });
+  deleteCookie(c, "sm_session", { path: publicPath() });
 }
 
 export async function requireProject(db: Sql, user: Identity, id: string, admin = false) {

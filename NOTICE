@@ -5,9 +5,17 @@ This product includes software developed for the Claude-Mem project.
 
 Licensed under the Apache License, Version 2.0.
 
-If other attributions are required by dependencies or included code, add them here.
+Source: https://github.com/thedotmack/claude-mem
+Version: 15.9.0
+Commit: d8bf121ae98063e5e3158befff33a9d635c0246b
+
+Included files:
+- src/sdk/parser.ts -> src/vendor/claude-mem/parser.ts
+  Modified imports to use the fixed code mode and disabled worker logging.
+- plugin/modes/code.json -> src/vendor/claude-mem/code.json
+  Original attribution and prompts are retained internally. The observer name
+  is replaced at runtime.
 
 StarMem (星记)
-Independent derivative of Claude-Mem. Not an official Claude-Mem release.
 StarMem modifications: independent client/server, privacy classification,
 project permissions, synchronization and bilingual dashboards.

@@ -12,7 +12,7 @@ Developers use the local board to review private project memories, a share queue
 
 ## Purpose
 
-StarMem is an independent team project-memory system derived from Claude-Mem. It keeps a local memory store and an optional team server. Default language is Chinese, with English available.
+StarMem is a team project-memory system. It keeps a local memory store and an optional team server. Default language is Chinese, with English available.
 
 ## Constraints
 

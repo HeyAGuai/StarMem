@@ -132,6 +132,24 @@ export function createLocalApp(store: LocalStore, dir: string, cwd: string) {
     const memory = store.add(content, { ...context, agent: "manual", session_id: crypto.randomUUID() });
     return c.json({ id: memory.id, state: memory.state }, 201);
   });
+  app.post("/api/local/model/test", async c => {
+    const body = z.object({ model: configSchema.shape.model, model_key: z.string().max(1000).optional() }).strict().parse(await c.req.json());
+    const config = { ...readConfig(dir), model: body.model };
+    const key = body.model_key || readSecrets(dir).model_key || process.env.STARMEM_MODEL_KEY || "";
+    const started = Date.now();
+    let providerStatus = 0;
+    try {
+      await modelCaller(config, key, async (url, init) => {
+        const response = await fetch(url, init);
+        providerStatus = response.status;
+        return response;
+      })("Reply with OK only.", "Connection test.");
+    } catch (error) {
+      if (providerStatus === 404) throw new AppError("model_endpoint_not_found");
+      throw error;
+    }
+    return c.json({ ok: true, latency_ms: Date.now() - started });
+  });
   app.put("/api/local/config", async c => {
     const body = z.object({ config: configSchema.omit({ connected_at: true }), device_key: z.string().max(300).optional(),
       model_key: z.string().max(1000).optional() }).strict().parse(await c.req.json());

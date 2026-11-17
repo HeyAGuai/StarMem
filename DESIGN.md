@@ -18,7 +18,7 @@ Content is capped at 1440px. Cards and controls have 8px and 6px corners. On pho
 
 Horizontal navigation shows clickable destinations with thin separators between groups. Group labels appear above their destinations only in the expanded phone menu.
 
-Memory summaries wrap through their available width, up to a readable 75ch measure, and grow with their content. Background polling preserves the current records and focus; initial loads and changes of scope use a loading surface. Failed refreshes preserve records only within the same scope; failed scope changes show a retryable error without stale records or an empty-result claim. Project menus align to the entire picker, keep search separate from the scrolling options, and show supporting context below names. Settings use a centered 1200px container with side-by-side team and model sections, stacking below 900px.
+Memory summaries use the full record body width and grow with their content. Background polling preserves the current records and focus; initial loads and changes of scope use a loading surface. Failed refreshes preserve records only within the same scope; failed scope changes show a retryable error without stale records or an empty-result claim. Project menus align to the entire picker, keep search separate from the scrolling options, and show supporting context below names. Settings use a centered 1200px container with side-by-side team and model sections, stacking below 900px.
 
 ## Motion
 

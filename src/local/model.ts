@@ -40,7 +40,7 @@ export type ModelCall = (system: string, input: string, options?: {
   cacheKey?: string; onUsage?: (usage: ModelUsage) => void;
 }) => Promise<string>;
 
-export function modelCaller(config: LocalConfig, key: string, request: typeof fetch = fetch, onUsage?: (usage: ModelUsage) => void): ModelCall {
+export function modelCaller(config: LocalConfig, key: string, request: (input: URL | RequestInfo, init?: RequestInit) => Promise<Response> = fetch, onUsage?: (usage: ModelUsage) => void): ModelCall {
   return async (system, input, options = {}) => {
     const resolved = config.model.source === "auto" ? hostModelConfig(config) : { config, key };
     if (!resolved.key || !resolved.config.model.model) throw new AppError("model_not_configured");

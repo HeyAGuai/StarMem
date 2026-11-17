@@ -1,18 +1,17 @@
-"""Generate the original StarMem raster mark; Python standard library only."""
-import math
+"""Generate the layered StarMem favicon; Python standard library only."""
 import struct
 import zlib
 from pathlib import Path
 
 size = 128
-points = []
-for i in range(8):
-    angle = math.pi / 4 * i - math.pi / 2
-    radius = 43 if i % 2 == 0 else 13
-    points.append((60 + math.cos(angle) * radius, 66 + math.sin(angle) * radius))
+layers = [
+    ([(2, 25), (9, 21), (18, 26), (27, 21), (34, 25), (18, 34)], (149, 184, 255, 255)),
+    ([(2, 18), (9, 14), (18, 19), (27, 14), (34, 18), (18, 27)], (238, 241, 247, 255)),
+    ([(18, 2), (34, 11), (18, 20), (2, 11)], (149, 184, 255, 255)),
+]
 
 
-def inside(x, y):
+def inside(x, y, points):
     hit = False
     j = len(points) - 1
     for i, (px, py) in enumerate(points):
@@ -27,11 +26,10 @@ raw = bytearray()
 for y in range(size):
     raw.append(0)
     for x in range(size):
-        color = (8, 123, 104, 255)
-        if inside(x, y):
-            color = (255, 255, 255, 255)
-        if (x - 99) ** 2 + (y - 26) ** 2 < 9 ** 2:
-            color = (255, 181, 148, 255)
+        color = (0, 0, 0, 0)
+        for points, fill in layers:
+            if inside((x + 0.5) * 36 / size, (y + 0.5) * 36 / size, points):
+                color = fill
         raw.extend(color)
 
 

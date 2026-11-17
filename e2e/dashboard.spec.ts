@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -7,6 +7,12 @@ const teamUrl = "http://127.0.0.1:37821";
 const localUrl = "http://127.0.0.1:37820";
 const output = join(import.meta.dirname, "../output/acceptance");
 const password = `A1!${randomBytes(24).toString("base64url")}`;
+
+async function switchLanguage(page: Page, locale: "zh-CN" | "en-US") {
+  await page.locator(".language").getByRole("combobox").click();
+  await page.getByRole("option", { name: locale === "zh-CN" ? "简体中文" : "English", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: locale === "zh-CN" ? "语言" : "Language", exact: true })).toBeVisible();
+}
 
 // These workflows share the temporary team initialized by the first test.
 test.describe.configure({ mode: "serial" });
@@ -28,11 +34,11 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   expect(await page.locator(".login-form input").evaluateAll(inputs => inputs.map(input => input.getAttribute("name"))))
     .toEqual(["name", "email", "password"]);
   await page.screenshot({ path: join(output, "setup-desktop-zh.png"), fullPage: true });
-  await page.getByLabel("语言").selectOption("en-US");
+  await switchLanguage(page, "en-US");
   await expect(page.getByRole("heading", { name: "Set up administrator account" })).toBeVisible();
   await expect(page.getByLabel("Administrator email", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
-  await page.getByLabel("Language").selectOption("zh-CN");
+  await switchLanguage(page, "zh-CN");
   await page.getByLabel("管理员姓名", { exact: true }).fill("验收管理员");
   await page.getByLabel("管理员邮箱", { exact: true }).fill("test-admin@example.test");
   await page.getByLabel("管理员密码", { exact: true }).fill(password);
@@ -49,18 +55,18 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await page.setViewportSize({ width: 320, height: 740 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: join(output, "setup-step2-mobile-zh.png"), fullPage: true });
-  await page.getByLabel("语言").selectOption("en-US");
+  await switchLanguage(page, "en-US");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.getByLabel("Language").selectOption("zh-CN");
+  await switchLanguage(page, "zh-CN");
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.route("**/api/auth/setup", route => route.fulfill({
     status: 401, contentType: "application/json", body: JSON.stringify({ error: { code: "invalid_setup_token" } }),
   }));
   await page.getByRole("button", { name: "创建管理员账号", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText("初始化凭证不正确，请使用部署时生成的凭证");
-  await page.getByLabel("语言").selectOption("en-US");
+  await switchLanguage(page, "en-US");
   await expect(page.getByRole("alert")).toHaveText("Incorrect setup token. Use the token generated during deployment.");
-  await page.getByLabel("Language").selectOption("zh-CN");
+  await switchLanguage(page, "zh-CN");
   await page.unroute("**/api/auth/setup");
   await page.getByRole("button", { name: "创建管理员账号", exact: true }).click();
   await expect(page.getByRole("heading", { name: "项目记忆", exact: true })).toBeVisible();
@@ -124,6 +130,11 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await expect(page.getByRole("heading", { name: "项目隔离由服务端统一校验" })).toBeVisible();
   await expect(page.locator(".memory-row").first().locator(".status")).toHaveText("已共享");
   await page.setViewportSize({ width: 1440, height: 1000 });
+  expect(await page.locator(".memory-main").first().evaluate(main => {
+    const summary = main.querySelector("p")!;
+    return Math.abs(summary.getBoundingClientRect().width - main.getBoundingClientRect().width) < 1;
+  })).toBe(true);
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", "assets/brand.png?v=layers-20261117");
   await page.screenshot({ path: join(output, "team-desktop-zh.png"), fullPage: true });
   await page.getByLabel("搜索记忆").fill("持久化重试");
   await page.getByRole("button", { name: "搜索", exact: true }).click();
@@ -131,12 +142,12 @@ test("team workflows, permissions, locale persistence and responsive layouts", a
   await page.getByLabel("搜索记忆").fill("");
   await page.getByRole("button", { name: "搜索", exact: true }).click();
   await expect(page.locator(".memory-row")).toHaveCount(2);
-  await page.getByLabel("语言").selectOption("en-US");
+  await switchLanguage(page, "en-US");
   await expect(page.getByRole("heading", { name: "Project memories", exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Project memories", exact: true })).toBeVisible();
   await page.screenshot({ path: join(output, "team-desktop-en.png"), fullPage: true });
-  await page.getByLabel("Language").selectOption("zh-CN");
+  await switchLanguage(page, "zh-CN");
   await page.reload();
   await expect(page.getByRole("heading", { name: "项目记忆", exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -249,12 +260,12 @@ test("local dashboard, private note, queue, settings and locale persistence", as
   await page.getByRole("tab", { name: "用量与缓存", exact: true }).click();
   await expect(page.locator(".usage-panel table").first().getByRole("row").filter({ hasText: "摘要生成" }).getByRole("cell", { name: "1,024", exact: true })).toBeVisible();
   await expect(page.locator(".usage-panel table").first().getByRole("row").filter({ hasText: "共享判定" }).getByRole("cell", { name: "未返回", exact: true })).toHaveCount(2);
-  await page.getByLabel("语言").selectOption("en-US");
+  await switchLanguage(page, "en-US");
   await page.reload();
   await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Usage & cache", exact: true }).click();
   await expect(page.locator(".usage-panel table").first().getByRole("row").filter({ hasText: "Sharing decision" }).getByRole("cell", { name: "Not reported", exact: true })).toHaveCount(2);
-  await page.getByLabel("Language").selectOption("zh-CN");
+  await switchLanguage(page, "zh-CN");
   await page.reload();
   await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "本机私有", exact: true }).click();
@@ -287,9 +298,9 @@ test("public bilingual guide, downloads and mobile topics", async ({ page, reque
   const toc = page.getByRole("navigation", { name: "使用教程", exact: true });
   await toc.getByRole("button", { name: "安装本机与连接团队", exact: false }).click();
   await expect(page.locator("pre")).toContainText("bun install --frozen-lockfile");
-  await page.getByLabel("语言").selectOption("en-US");
+  await switchLanguage(page, "en-US");
   await expect(page.getByRole("heading", { name: "Local installation", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Download guide" })).toHaveAttribute("href", "/user-guide.en.md");
+  await expect(page.getByRole("link", { name: "Download guide" })).toHaveJSProperty("href", `${teamUrl}/user-guide.en.md`);
   for (const width of [320, 390, 768]) {
     await page.setViewportSize({ width, height: 844 });
     const buttons = page.locator(".guide-topics button");
@@ -298,7 +309,7 @@ test("public bilingual guide, downloads and mobile topics", async ({ page, reque
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     }
   }
-  await page.getByLabel("Language").selectOption("zh-CN");
+  await switchLanguage(page, "zh-CN");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: join(output, "guide-mobile-zh.png"), fullPage: true });
   await page.reload();
@@ -353,7 +364,7 @@ test("local activity, review history, replacement navigation and mobile file che
   await dialog.getByRole("tab", { name: "复核与演变", exact: true }).click();
   await expect(dialog.getByRole("button", { name: `演变验收：原有决策 ${ids[0]}`, exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "关闭", exact: true }).click();
-  await page.getByLabel("语言").selectOption("en-US");
+  await switchLanguage(page, "en-US");
   await openOld();
   await dialog.getByRole("tab", { name: "Activity", exact: true }).click();
   await expect(dialog.locator(".review-snapshot").first()).toContainText("Needs review");
@@ -475,7 +486,7 @@ test("production interactions persist task edits, retain failed input, guard nav
   await expect(page.getByRole("heading", { name: "登录星记", exact: true })).toBeVisible();
 
   await page.goto(localUrl);
-  await page.locator("label.language select").selectOption("zh-CN");
+  await switchLanguage(page, "zh-CN");
   await expect(page.getByRole("heading", { name: "本机私有", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "新增记忆", exact: true }).click();
   await page.getByRole("dialog").getByLabel("标题", { exact: true }).fill("失败保留输入验收");
@@ -521,6 +532,7 @@ test("production interactions persist task edits, retain failed input, guard nav
 test("local configuration retains drafts across panels and retries, then reads saved settings", async ({ page }) => {
   await page.goto(`${localUrl}/#settings`);
   await expect(page.getByLabel("模型来源")).toBeVisible();
+  const originalConfig = (await (await page.request.get(`${localUrl}/api/local/state`)).json()).config;
   await page.getByLabel("模型来源").selectOption("api");
   await page.getByLabel("模型接口地址").fill("http://127.0.0.1:9/v1");
   await page.getByLabel("模型名称").fill("draft-model");
@@ -540,6 +552,36 @@ test("local configuration retains drafts across panels and retries, then reads s
   await page.getByRole("tab", { name: "用量与缓存", exact: true }).click();
   await page.getByRole("tab", { name: "连接与模型", exact: true }).click();
   await expect(page.getByLabel("模型名称")).toHaveValue("draft-model");
+  let testFailure = "";
+  const testRequests: any[] = [];
+  await page.route("**/api/local/model/test", async route => {
+    testRequests.push(route.request().postDataJSON());
+    await new Promise(resolve => setTimeout(resolve, 350));
+    await route.fulfill(testFailure ? { status: 400, json: { error: { code: testFailure } } }
+      : { json: { ok: true, latency_ms: 123 } });
+  });
+  await page.getByRole("button", { name: "测试连接", exact: true }).click();
+  await expect(page.getByRole("button", { name: "测试中…", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
+  await expect(page.getByLabel("模型名称")).toBeDisabled();
+  await expect(page.getByRole("status").filter({ hasText: "连接成功 · 123 ms" })).toBeVisible();
+  expect(testRequests.length).toBe(1);
+  expect(testRequests[0].model_key === key).toBe(true);
+  expect(testRequests[0].model).toMatchObject({ source: "api", base_url: "http://127.0.0.1:9/v1", model: "draft-model", api: "responses", reasoning: "high" });
+  expect((await (await page.request.get(`${localUrl}/api/local/state`)).json()).config).toEqual(originalConfig);
+  expect(await page.getByLabel("模型密钥", { exact: true }).inputValue() === key).toBe(true);
+  await page.getByLabel("模型密钥", { exact: true }).fill("");
+  await expect(page.getByText("连接成功 · 123 ms", { exact: true })).not.toBeVisible();
+  testFailure = "model_unavailable";
+  await page.getByRole("button", { name: "测试连接", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("测试失败：模型服务暂时不可用");
+  expect(testRequests[1]).not.toHaveProperty("model_key");
+  await expect(page.getByLabel("模型名称")).toHaveValue("draft-model");
+  testFailure = "model_endpoint_not_found";
+  await page.getByRole("button", { name: "测试连接", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("HTTP 404");
+  await page.getByLabel("模型密钥", { exact: true }).fill(key);
+  await expect(page.getByRole("alert")).not.toBeVisible();
   await page.route("**/api/local/config", route => route.fulfill({ status: 503, json: { error: { code: "internal_error" } } }));
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByRole("alert")).toBeVisible();
@@ -560,6 +602,11 @@ test("local configuration retains drafts across panels and retries, then reads s
   await expect(page.getByText("已保存", { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("模型来源")).toHaveValue("auto");
+  testFailure = "";
+  await page.getByRole("button", { name: "测试连接", exact: true }).click();
+  await expect(page.getByText("连接成功 · 123 ms", { exact: true })).toBeVisible();
+  expect(testRequests[3].model.source).toBe("auto");
+  await page.unroute("**/api/local/model/test");
 });
 
 test("review drafts survive panel switches and errors with replacement validation and discard guards", async ({ page }) => {
@@ -1094,7 +1141,7 @@ test("signed-out local projects isolate notes, pagination and statistics with pe
   await expect(page.locator(".list-heading>span")).toHaveText("12");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: join(output, "local-project-mobile.png"), animations: "disabled", fullPage: true });
-  await page.getByLabel("语言").selectOption("en-US");
+  await switchLanguage(page, "en-US");
   await page.getByRole("button", { name: "Overview", exact: true }).click();
   await page.getByRole("combobox", { name: "Local project", exact: true }).click();
   await page.getByRole("option", { name: "All local projects", exact: true }).click();

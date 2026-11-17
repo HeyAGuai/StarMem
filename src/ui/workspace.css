@@ -48,7 +48,7 @@ fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
 .select-empty { padding: var(--space-sm); text-align: center; color: var(--muted); }
 .select-popup.select-exit { animation: menu-in var(--dur-micro) ease-in reverse both; pointer-events: none; }
 .select-trigger svg { flex-shrink: 0; transition: transform var(--dur-micro); }
-.select-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+.select-trigger[aria-expanded="true"]>svg:last-child { transform: rotate(180deg); }
 .workspace-tabs { position: relative; display: flex; gap: var(--space-lg); border-bottom: 1px solid var(--line); margin-bottom: var(--space-md); overflow-x: auto; padding-inline: var(--space-2xs); }
 .workspace-tabs button { color: var(--muted); padding: var(--space-sm) 0; min-height: 44px; border-bottom: 2px solid transparent; white-space: nowrap; font-size: 14px; }
 .workspace-tabs button:hover { color: var(--text); }
@@ -157,8 +157,8 @@ button, a, input, select, textarea { transition: background-color var(--dur-micr
   .deck-tools .topbar-help { justify-content: center; width: 36px; height: 36px; }
   .deck-tools>.secondary { font-size: 12px; padding-inline: var(--space-xs); }
   .deck-tools>.secondary svg { display: none; }
-  .deck-tools .language>svg { display: none; }
-  .deck-tools .language select { max-width: 84px; font-size: 12px; }
+  .deck-tools .language .select-control { width: 120px; }
+  .deck-tools .language .select-trigger { font-size: 12px; padding-inline: var(--space-xs); }
   .project-picker { grid-column: 1 / -1; grid-row: 2; width: 100%; max-width: none; }
   .project-picker-label span { display: inline; }
   .destination-rail { padding: 0 var(--space-sm); }
